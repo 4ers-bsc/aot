@@ -4,7 +4,7 @@ import { generateArena, collidesSolid, inRiver } from "../../shared/sim/arena.js
 import { MatchSimulation } from "../../shared/sim/engine.js";
 import {
   PLAYER_HP, TICK_DT, DASH_COOLDOWN, DISCONNECT_GRACE_SEC,
-  WEAPONS, ZONE_TICK_DAMAGE, isAllowedMaxPlayers, ROOMS_PER_MODE, PLAYER_CAP,
+  WEAPONS, isAllowedMaxPlayers, ROOMS_PER_MODE, PLAYER_CAP,
 } from "../../shared/sim/constants.js";
 import { assertMaxPlayers, roomsAtCapacity, roomLimitError } from "../../shared/sim/rooms.js";
 
@@ -142,17 +142,17 @@ describe("dash", () => {
   });
 });
 
-describe("danger zone", () => {
-  it("ticks damage on fighters outside the shrinking radius", () => {
+describe("full arena", () => {
+  it("does not damage fighters standing at the map rim", () => {
     const sim = duel({ durationSec: 10 });
     const p = sim.players.get("a");
     p.x = 49; p.z = 49;
     sim.players.get("b").x = 0;
     sim.players.get("b").z = 0;
-    // 10s match: the 120s shrink window covers the whole fight, so the rim is unsafe.
     for (let i = 0; i < 80; i++) sim.step(TICK_DT);
-    assert.ok(p.hp <= PLAYER_HP - ZONE_TICK_DAMAGE);
+    assert.equal(p.hp, PLAYER_HP);
     assert.equal(sim.players.get("b").hp, PLAYER_HP);
+    assert.equal(sim.snapshot().zone, undefined);
   });
 });
 

@@ -1,6 +1,6 @@
 // Pure simulation constants shared by the browser client and the Cloudflare
 // match-room server. Values match src/game.js (weapons, river, body radius,
-// map size, player speed/HP) plus Stage-2 authoritative extras (dash, zone,
+// map size, player speed/HP) plus Stage-2 authoritative extras (dash,
 // tick rate, disconnect grace).
 
 export const TILE = 2;
@@ -28,14 +28,6 @@ export const DASH_DIST = 7.2;
 export const DASH_DURATION = 0.16;
 export const DASH_SPEED = DASH_DIST / DASH_DURATION;
 export const DASH_COOLDOWN = 3.5;
-
-// Shrinking danger zone — last 120s of a PvP match, same as src/game.js.
-// Outside the current radius, fighters take ZONE_TICK_DAMAGE every ZONE_TICK_SEC.
-export const ZONE_TICK_SEC = 1;
-export const ZONE_TICK_DAMAGE = 4;
-export const ZONE_SHRINK_SEC = 120;
-export const ZONE_START_RADIUS = MAP_HALF * 0.92;
-export const ZONE_END_RADIUS = 9;
 
 export const WEAPONS = {
   sword:  { id: "sword",   name: "Sword",   atk: 25, atkVar: 3, cd: 0.7,  range: 2.4, ranged: false },
@@ -72,22 +64,4 @@ export function isAllowedMaxPlayers(n) {
 export function weaponForSlot(slot) {
   const id = SLOT_WEAPONS[slot] || "sword";
   return WEAPONS[id];
-}
-
-export function zoneStateAt(elapsedSec, durationSec) {
-  const dur = Math.max(1, durationSec || 300);
-  const windowSec = Math.min(ZONE_SHRINK_SEC, dur);
-  const startAt = Math.max(0, dur - windowSec);
-  if (elapsedSec < startAt) {
-    return { active: false, radius: MAP_HALF };
-  }
-  const t = Math.min(1, (elapsedSec - startAt) / Math.max(0.001, windowSec));
-  return {
-    active: true,
-    radius: ZONE_START_RADIUS + (ZONE_END_RADIUS - ZONE_START_RADIUS) * t,
-  };
-}
-
-export function zoneRadiusAt(elapsedSec, durationSec) {
-  return zoneStateAt(elapsedSec, durationSec).radius;
 }

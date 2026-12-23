@@ -6,6 +6,7 @@ import { createClient } from "@supabase/supabase-js";
 import { importSolanaWeb3, importSplToken, importBuffer, importDevtoolsDetector } from "./lazy-deps.js";
 import { NETWORK, RPC_URL as SOLANA_RPC_URL, txExplorerUrl } from "./network.js";
 import { createArenaGame } from "./game.js";
+import { readSnowStyle, writeSnowStyle } from "./snowStyles.js";
 import { escapeHtml, tokensFromRaw, formatTokens } from "./utils.js";
 import { mountViews } from "./views/index.js";
 import { initHomeAnimations } from "./home-anim.js";
@@ -644,6 +645,29 @@ async function fetchVerifiedKills(matchId) {
   }
 }
 
+function bindSnowSwitch(gameApi) {
+  const root = document.getElementById("snowSwitch");
+  if (!root) return;
+  const sync = (id) => {
+    root.querySelectorAll("button[data-snow]").forEach((btn) => {
+      const on = Number(btn.dataset.snow) === id;
+      btn.classList.toggle("active", on);
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+  };
+  const apply = (id) => {
+    writeSnowStyle(id);
+    gameApi.setSnowStyle?.(id);
+    sync(id);
+  };
+  root.addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-snow]");
+    if (!btn) return;
+    apply(Number(btn.dataset.snow));
+  });
+  apply(readSnowStyle());
+}
+
 const game = createArenaGame({
   mount: els.arenaMount,
   onLocalState: (snapshot) => {
@@ -697,6 +721,7 @@ const game = createArenaGame({
     else game.openSettings();
   }
 });
+bindSnowSwitch(game);
 
 // -- Player skin (profile → APPEARANCE tab) ----------------------------------
 // Two fixed skins. Picking a card applies the skin live and remembers it on

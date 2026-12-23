@@ -11,6 +11,7 @@ import * as THREE from "three";
 import { escapeHtml } from "./utils.js";
 import { APPEARANCE_PRESETS } from "./appearance.js";
 import { WALL_THEME } from "./wallThemes.js";
+import { getSnowPack, readSnowStyle, warmSnowPacks } from "./snowStyles.js";
 import { initSfx, setSfxEnabled, playSfx, setWaterLoop } from "./sound.js";
 
 const TILE = 2;
@@ -255,6 +256,97 @@ export function createArenaGame(options) {
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
   scene.add(ground);
+
+  let snowStyle = readSnowStyle();
+  const snowAnisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  function applySnowStyle(id) {
+    snowStyle = id >= 1 && id <= 4 ? id : 1;
+    const pack = getSnowPack(snowStyle, { lowQuality: LOW_QUALITY, anisotropy: snowAnisotropy });
+    const mat = ground.material;
+    mat.map = pack.albedo;
+    mat.bumpMap = pack.bump;
+    mat.bumpScale = pack.bumpScale;
+    mat.normalMap = pack.normal;
+    mat.normalScale = new THREE.Vector2(pack.normalScale, pack.normalScale);
+    mat.roughnessMap = pack.roughness;
+    mat.roughness = 1;
+    mat.metalness = 0;
+    mat.needsUpdate = true;
+    if (snowEdgeReady) paintSnowEdges();
+  }
+  // Soft contact shade where the snow meets the wall bases and the crimson path.
+  // The path mesh itself stays unchanged; this only feathers the snow beside it.
+  let snowEdge = null;
+  let snowEdgeReady = false;
+  function paintSnowEdges() {
+    if (snowEdge) {
+      mapGroup.remove(snowEdge);
+      disposeObject3D(snowEdge);
+      snowEdge = null;
+    }
+    if (!riverSegments.length) return;
+    const CS = 256;
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = CS;
+    const ctx = canvas.getContext("2d");
+    const img = ctx.createImageData(CS, CS);
+    const px = img.data;
+    const packed = snowStyle === 3;
+    for (let y = 0; y < CS; y++) {
+      for (let x = 0; x < CS; x++) {
+        const wx = ((x + 0.5) / CS) * MAP_WORLD - MAP_HALF;
+        const wz = ((y + 0.5) / CS) * MAP_WORLD - MAP_HALF;
+        const edge = Math.min(MAP_HALF - Math.abs(wx), MAP_HALF - Math.abs(wz));
+        let minD = Infinity;
+        for (let i = 0; i < riverSegments.length - 1; i++) {
+          const sa = riverSegments[i], sb = riverSegments[i + 1];
+          const abx = sb.x - sa.x, abz = sb.z - sa.z;
+          const len2 = abx * abx + abz * abz || 1e-6;
+          let t = ((wx - sa.x) * abx + (wz - sa.z) * abz) / len2;
+          t = Math.max(0, Math.min(1, t));
+          const d = Math.hypot(wx - (sa.x + abx * t), wz - (sa.z + abz * t));
+          if (d < minD) minD = d;
+        }
+        let a = 0;
+        let r = packed ? 92 : 78;
+        let g = packed ? 78 : 92;
+        let b = packed ? 64 : 108;
+        if (edge < 5.5) {
+          const fade = 1 - edge / 5.5;
+          a = Math.round(fade * fade * (packed ? 78 : 52));
+        }
+        const lip0 = riverHalfW * 0.92;
+        const lip1 = riverHalfW + 2.4;
+        if (minD > lip0 && minD < lip1) {
+          const t = 1 - (minD - lip0) / (lip1 - lip0);
+          const lip = Math.round(t * t * 46);
+          if (lip > a) {
+            a = lip;
+            r = packed ? 168 : 214;
+            g = packed ? 156 : 216;
+            b = packed ? 146 : 220;
+          }
+        }
+        const i = (y * CS + x) * 4;
+        px[i] = r; px[i + 1] = g; px[i + 2] = b; px[i + 3] = a;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.magFilter = THREE.LinearFilter;
+    tex.minFilter = THREE.LinearFilter;
+    snowEdge = new THREE.Mesh(
+      new THREE.PlaneGeometry(MAP_WORLD, MAP_WORLD),
+      new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false })
+    );
+    snowEdge.rotation.x = -Math.PI / 2;
+    snowEdge.position.y = 0.028;
+    mapGroup.add(snowEdge);
+  }
+  applySnowStyle(snowStyle);
+  const warm = () => warmSnowPacks({ lowQuality: LOW_QUALITY, anisotropy: snowAnisotropy });
+  if (typeof requestIdleCallback === "function") requestIdleCallback(warm, { timeout: 1200 });
+  else setTimeout(warm, 400);
 
   let grid = null;
   function buildGrid() {
@@ -1510,6 +1602,7 @@ export function createArenaGame(options) {
     riverFish = []; // meshes were children of mapGroup — already disposed above
     riverNebulaMat = null; // overlay mesh was a mapGroup child — already disposed
     riverMotes = null;     // motes Points was a mapGroup child — already disposed
+    snowEdge = null;       // snow-edge overlay lived in mapGroup and was disposed above
     decoBits = []; // stale queued decoration bits must not leak into the next map
   }
   function addTower(x, z) {
@@ -1879,22 +1972,27 @@ export function createArenaGame(options) {
       }
     };
 
-    rctx.save(); rctx.strokeStyle = "rgba(94,17,22,0.35)";
+    rctx.save(); rctx.strokeStyle = "rgba(53,4,6,0.78)";
     rctx.lineWidth = lw + 10; rctx.lineCap = "round"; rctx.lineJoin = "round";
     drawPath(); rctx.stroke(); rctx.restore();
 
-    // Pale foam rim hugging both banks — peeks out from under the water stroke
-    rctx.save(); rctx.strokeStyle = "rgba(241,167,172,0.6)";
+    // Dark shaded bank rim — peeks out from under the blood-red stroke
+    rctx.save(); rctx.strokeStyle = "rgba(53,4,6,0.92)";
     rctx.lineWidth = lw + 4; rctx.lineCap = "round"; rctx.lineJoin = "round";
     drawPath(); rctx.stroke(); rctx.restore();
 
-    // Whole river painted in the deep-water shade, bank to bank
-    rctx.save(); rctx.strokeStyle = "rgba(122,22,28,0.88)";
+    // Whole river painted in deep blood red, bank to bank
+    rctx.save(); rctx.strokeStyle = "rgba(92,8,12,0.96)";
     rctx.lineWidth = lw; rctx.lineCap = "round"; rctx.lineJoin = "round";
     drawPath(); rctx.stroke(); rctx.restore();
 
-    // Static sun glints on the surface — baked into the texture, zero runtime cost
-    rctx.fillStyle = "rgba(255,164,171,0.5)";
+    // Slightly richer centre so the channel reads wet without turning coral
+    rctx.save(); rctx.strokeStyle = "rgba(122,12,18,0.55)";
+    rctx.lineWidth = lw * 0.42; rctx.lineCap = "round"; rctx.lineJoin = "round";
+    drawPath(); rctx.stroke(); rctx.restore();
+
+    // Subtle dark glossy sheen — baked into the texture, zero runtime cost
+    rctx.fillStyle = "rgba(122,12,18,0.32)";
     for (let i = 0; i < 110; i++) {
       const sp = sampledPts[Math.floor(rng() * sampledPts.length)];
       const u = toU(sp.x) + (rng() * 2 - 1) * lw * 0.34;
@@ -1925,8 +2023,8 @@ export function createArenaGame(options) {
         const sp = sampledPts[Math.floor(rng() * sampledPts.length)];
         const bu = toU(sp.x), bv = toV(sp.z), r = lw * (0.5 + rng() * 0.9);
         const g = nx.createRadialGradient(bu, bv, 0, bu, bv, r);
-        const shade = rng() < 0.5 ? "175,28,38" : "128,20,28";
-        g.addColorStop(0, `rgba(${shade},0.5)`);
+        const shade = rng() < 0.5 ? "92,8,12" : "53,4,6";
+        g.addColorStop(0, `rgba(${shade},0.28)`);
         g.addColorStop(1, `rgba(${shade},0)`);
         nx.fillStyle = g; nx.fillRect(bu - r, bv - r, r * 2, r * 2);
       }
@@ -1937,7 +2035,7 @@ export function createArenaGame(options) {
         const v  = toV(sp.z) + (rng() * 2 - 1) * lw * 0.42;
         const s  = rng();
         nx.globalAlpha = 0.5 + rng() * 0.5;
-        nx.fillStyle = s < 0.25 ? "rgba(245,146,153,1)" : "rgba(255,164,171,1)";
+        nx.fillStyle = s < 0.25 ? "rgba(122,12,18,0.7)" : "rgba(92,8,12,0.55)";
         nx.beginPath(); nx.arc(u, v, s < 0.1 ? 1.7 : 0.9, 0, Math.PI * 2); nx.fill();
       }
       nx.globalAlpha = 1;
@@ -1957,7 +2055,7 @@ export function createArenaGame(options) {
         new THREE.PlaneGeometry(MAP_WORLD, MAP_WORLD),
         new THREE.MeshBasicMaterial({
           map: new THREE.CanvasTexture(nc), transparent: true, depthWrite: false,
-          blending: THREE.AdditiveBlending, opacity: 0.8,
+          blending: THREE.AdditiveBlending, opacity: 0.28,
         }),
       );
       nplane.rotation.x = -Math.PI / 2;
@@ -2052,7 +2150,7 @@ export function createArenaGame(options) {
       }
       geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
       const mat = new THREE.PointsMaterial({
-        size: 0.7 * PROP_SCALE, map: makeFlake(), color: 0xff9198,
+        size: 0.7 * PROP_SCALE, map: makeFlake(), color: 0x7a0c12,
         transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.85,
       });
       mapGroup.add(new THREE.Points(geo, mat));
@@ -2158,7 +2256,7 @@ export function createArenaGame(options) {
           const inner = riverHalfW, outer = riverHalfW * 2.4;
           if (minD < outer) {
             const fade = Math.max(0, 1 - (minD - inner) / (outer - inner));
-            r = 118; g = 52; b = 58;
+            r = 72; g = 10; b = 14;
             a = Math.round(fade * 52);
           }
         }
@@ -2227,6 +2325,7 @@ export function createArenaGame(options) {
     addPebbleField(rng);
     flushDecoBits(); // all queued grass/tuft/flower boxes → one InstancedMesh
     buildBiomeOverlay(rng);
+    paintSnowEdges();
   }
   // A free, dry spawn point anywhere on the map.
   // Pass a seeded rng (from makeRng) for deterministic placement across clients.
@@ -2257,7 +2356,6 @@ export function createArenaGame(options) {
   let authoritative = false;
   let dashHeld = false;
   let authDashPulse = 0;
-  let authZone = { active: false, radius: MAP_HALF };
   let authAttackPulse = 0;
   let authAimX = 0;
   let authAimZ = 0;
@@ -2400,10 +2498,6 @@ export function createArenaGame(options) {
   const DASH_TIME = 0.16;
   const DASH_DIST = 7.2;
   const GLOBAL_FIRE_GAP = 0.25; // 4 hits/sec ceiling
-  const ZONE_TICK = 4; // HP per second; small enough for PvP death confirm
-  let zoneRadius = MAP_HALF;
-  let zoneActive = false;
-  let zoneAcc = 0;
 
   function weaponCdLeft(id) {
     return id === "frag" ? fragCd : (weaponCds[id] || 0);
@@ -2623,64 +2717,6 @@ export function createArenaGame(options) {
     }
   }
 
-  const zoneRing = new THREE.Mesh(
-    new THREE.RingGeometry(0.96, 1.0, 96),
-    new THREE.MeshBasicMaterial({ color: 0xff3355, transparent: true, opacity: 0.9, side: THREE.DoubleSide })
-  );
-  zoneRing.rotation.x = -Math.PI / 2;
-  zoneRing.position.y = 0.12;
-  zoneRing.visible = false;
-  scene.add(zoneRing);
-
-  function zoneWindow() {
-    if (foeMode === "net") {
-      const left = matchSecsLeft();
-      if (!matchTimerOn || left > 120) return null;
-      return { t: 1 - left / 120, start: MAP_HALF * 0.92, end: 9 };
-    }
-    if (foeMode === "ai" && viewIsGame && demoStartedAt) {
-      const elapsed = (Date.now() - demoStartedAt) / 1000;
-      if (elapsed < 35) return null;
-      return { t: Math.min(1, (elapsed - 35) / 55), start: MAP_HALF * 0.92, end: 9 };
-    }
-    return null;
-  }
-  function updateDangerZone(dt) {
-    if (authoritative && foeMode === "net") {
-      zoneActive = !!authZone.active && matchPhase === "active" && !resultSent;
-      zoneRing.visible = zoneActive && viewIsGame;
-      if (!zoneActive) {
-        if (zoneWarn) zoneWarn.classList.add("hidden");
-        return;
-      }
-      zoneRadius = authZone.radius;
-      zoneRing.scale.setScalar(zoneRadius);
-      const outside = Math.hypot(player.group.position.x, player.group.position.z) > zoneRadius;
-      if (zoneWarn) zoneWarn.classList.toggle("hidden", !outside || player.dead || settings.hideHud);
-      return; // HP ticks come from the authoritative server
-    }
-    const win = zoneWindow();
-    zoneActive = !!win && matchPhase === "active" && !resultSent;
-    zoneRing.visible = zoneActive && viewIsGame;
-    if (!zoneActive) {
-      if (zoneWarn) zoneWarn.classList.add("hidden");
-      return;
-    }
-    zoneRadius = win.start + (win.end - win.start) * win.t;
-    zoneRing.scale.setScalar(zoneRadius);
-    const outside = Math.hypot(player.group.position.x, player.group.position.z) > zoneRadius;
-    if (zoneWarn) zoneWarn.classList.toggle("hidden", !outside || player.dead || settings.hideHud);
-    zoneAcc += dt;
-    if (zoneAcc < 1) return;
-    zoneAcc = 0;
-    const hurt = (f) => {
-      if (!f || f.dead || !f.connected) return;
-      if (Math.hypot(f.group.position.x, f.group.position.z) <= zoneRadius) return;
-      applyDamage(f, ZONE_TICK, false);
-    };
-    hurt(player);
-    foeList().forEach(hurt);
-  }
   // `impact` is an { x, z } point where the shot is stopped by a solid before it
   // can reach `def`. When given, the bullet flies to that point and deals no
   // damage — the obstruction soaks the round.
@@ -3310,7 +3346,7 @@ export function createArenaGame(options) {
 
   // -- HUD (attached reference set) -----------------------------------------
   const hud = buildHud();
-  const { coords, mmCanvas, hotbar, slots, rivalsEl, fpsEl, pingEl, overlay, renderDistBtn, matchTimerEl, matchNoEl, raiderCountCtrl, raiderCountEl, scorePanel, weaponPanel, keysInfoPanel, muteBtn, dashPill, zoneWarn, root: hudRoot } = hud;
+  const { coords, mmCanvas, hotbar, slots, rivalsEl, fpsEl, pingEl, overlay, renderDistBtn, matchTimerEl, matchNoEl, raiderCountCtrl, raiderCountEl, scorePanel, weaponPanel, keysInfoPanel, muteBtn, dashPill, root: hudRoot } = hud;
 
   // Top-right menu button: open the app's in-game menu (resume / how to play /
   // settings / leave) rather than jumping straight into settings — on touch
@@ -3514,7 +3550,7 @@ export function createArenaGame(options) {
     if (riverSegments.length > 1) {
       // Smooth river ribbon tracing the sampled centre-line — round caps and
       // joins keep it clean instead of the old blocky grid-snapped stamps.
-      mmSCtx.strokeStyle = "rgba(185,33,43,0.72)";
+      mmSCtx.strokeStyle = "rgba(92,8,12,0.88)";
       mmSCtx.lineWidth = Math.max(2, riverHalfW * 2 * mmScale);
       mmSCtx.lineCap = "round";
       mmSCtx.lineJoin = "round";
@@ -3582,10 +3618,7 @@ export function createArenaGame(options) {
     scene.background = skyTex;
     applyFog();
     if (name === "game") makeGulagDecal();
-    const newTex = makeGroundTex(theme.ground);
-    ground.material.map.dispose();
-    ground.material.map = newTex;
-    ground.material.needsUpdate = true;
+    applySnowStyle(snowStyle);
     buildGrid();
     border.material.color.setHex(theme.border);
     if ("game" !== currentMapVariant) {
@@ -3769,8 +3802,6 @@ export function createArenaGame(options) {
     updateExplosions(dt);
     updateDash(dt);
     updateHitBursts(dt);
-    updateDangerZone(dt);
-
     // Splash loop while the local player wades through the river.
     setWaterLoop(
       perspective === "player" && !player.dead && player.moving &&
@@ -3941,6 +3972,8 @@ export function createArenaGame(options) {
   }
   requestAnimationFrame(animate);
   idleArena(); // populate the home/landing background on first load
+  snowEdgeReady = true;
+  paintSnowEdges();
 
   // -- Public API -----------------------------------------------------------
   return {
@@ -3972,6 +4005,8 @@ export function createArenaGame(options) {
       controllable = mode === "player";
     },
     setMapVariant(_variant) { applyTheme("game"); },
+    setSnowStyle(id) { applySnowStyle(id); },
+    getSnowStyle() { return snowStyle; },
     showMapToggle(_on) {},
     showRaiderCount(on) { raiderCountCtrl.classList.toggle("hidden", !on); },
     setAiCount(n) {
@@ -4060,11 +4095,9 @@ export function createArenaGame(options) {
       matchTimerOn = false; showTimer();
       demoDamage = 0;
       demoStartedAt = 0;
-      dashCd = 0; dashLeft = 0; globalFireCd = 0; zoneAcc = 0; camShake = 0;
+      dashCd = 0; dashLeft = 0; globalFireCd = 0; camShake = 0;
       weaponCds.frag = weaponCds.sword = weaponCds.pistol = weaponCds.sniper = 0;
       recentHits.length = 0;
-      zoneRing.visible = false;
-      if (zoneWarn) zoneWarn.classList.add("hidden");
       // Clear leftover projectiles from a previous match. Bullets are Groups
       // (the old per-mesh dispose calls hit the group, which has no
       // geometry/material, and leaked the children) — and in-flight grenades /
@@ -4241,12 +4274,6 @@ export function createArenaGame(options) {
     },
     applyAuthoritativeSnapshot(snap, localId) {
       if (!snap || !authoritative) return;
-      if (snap.zone) {
-        authZone = {
-          active: !!snap.zone.active,
-          radius: Number(snap.zone.radius) || MAP_HALF,
-        };
-      }
       const list = snap.players || [];
       for (const row of list) {
         if (row.id === localId) {
@@ -4284,7 +4311,7 @@ export function createArenaGame(options) {
     },
     applyAuthoritativeEvent(ev) {
       if (!authoritative || !ev) return;
-      if (ev.type === "hit" || ev.type === "zone") {
+      if (ev.type === "hit") {
         const id = ev.targetId || ev.id;
         const target = id === localUserId ? player : opponents.get(id);
         if (target) {
@@ -4406,7 +4433,6 @@ function buildHud() {
   const raiderCountEl = raiderCountCtrl.querySelector(".rc-num");
     const scorePanel = add('<div class="score-panel game-ui hidden"></div>');
     const dashPill = add('<div class="dash-pill game-ui ready">DASH</div>');
-    const zoneWarn = add('<div class="zone-warn game-ui hidden">OUTSIDE SAFE ZONE</div>');
   const weaponPanel = add('<div class="wpanel game-ui"></div>');
   const ctrlRows = TOUCH_INPUT
     ? `<div class="ki-row"><span class="ki-key">Tap</span><span class="ki-desc">Move / Attack</span></div>
@@ -4511,7 +4537,7 @@ function buildHud() {
     });
   }
 
-  return { root, coords, matchTimerEl, matchNoEl, mmCanvas, hotbar, slots, rivalsEl, fpsEl, pingEl, overlay, renderDistBtn, bindSettings, raiderCountCtrl, raiderCountEl, scorePanel, weaponPanel, keysInfoPanel, gearBtn, muteBtn, dashPill, zoneWarn };
+  return { root, coords, matchTimerEl, matchNoEl, mmCanvas, hotbar, slots, rivalsEl, fpsEl, pingEl, overlay, renderDistBtn, bindSettings, raiderCountCtrl, raiderCountEl, scorePanel, weaponPanel, keysInfoPanel, gearBtn, muteBtn, dashPill };
 }
 
 function clamp(v, min, max) {
@@ -4534,6 +4560,7 @@ function stubApi() {
     setMapVariant: noop, showMapToggle: noop, showRaiderCount: noop, setAiCount: noop,
     setPing: noop, openSettings: noop, setPlayerAppearance: noop,
     showHomeScene: noop,
+    setSnowStyle: noop, getSnowStyle: () => 1,
     mountAppearancePreview: () => null
   };
 }
