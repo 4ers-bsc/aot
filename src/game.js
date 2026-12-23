@@ -145,9 +145,6 @@ export function createArenaGame(options) {
   // Soft (PCF) shadows are pricey; on constrained devices fall back to the
   // cheaper hard-edged PCF filter so the shadow pass stays affordable.
   renderer.shadowMap.type = LOW_QUALITY ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
-  renderer.outputEncoding = THREE.sRGBEncoding;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.12;
   renderer.setClearColor(theme.bg, 1);
   renderer.domElement.classList.add("arena-canvas");
   mount.appendChild(renderer.domElement);
@@ -223,11 +220,10 @@ export function createArenaGame(options) {
   sun.castShadow = true;
   sun.shadow.mapSize.set(SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
   sun.shadow.camera.near = 1;
-  sun.shadow.camera.far = 220;
-  sun.shadow.camera.left = -72; sun.shadow.camera.right = 72;
-  sun.shadow.camera.top = 72; sun.shadow.camera.bottom = -72;
-  sun.shadow.bias = -0.00035;
-  sun.shadow.normalBias = 0.03;
+  sun.shadow.camera.far = 120;
+  sun.shadow.camera.left = -18; sun.shadow.camera.right = 18;
+  sun.shadow.camera.top = 18; sun.shadow.camera.bottom = -18;
+  sun.shadow.bias = -0.0004;
   scene.add(sun, sun.target);
 
   // -- Ground ---------------------------------------------------------------
@@ -249,126 +245,13 @@ export function createArenaGame(options) {
     tex.repeat.set(MAP_WORLD / 24, MAP_WORLD / 24);
     return tex;
   }
-  function makeSnowMaps() {
-    const px = LOW_QUALITY ? 512 : 1024;
-    const albedo = document.createElement("canvas");
-    const bump = document.createElement("canvas");
-    const rough = document.createElement("canvas");
-    albedo.width = albedo.height = bump.width = bump.height = rough.width = rough.height = px;
-    const ax = albedo.getContext("2d");
-    const bx = bump.getContext("2d");
-    const rx = rough.getContext("2d");
-    const aImg = ax.createImageData(px, px);
-    const bImg = bx.createImageData(px, px);
-    const rImg = rx.createImageData(px, px);
-    const hash = (x, y) => {
-      const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
-      return n - Math.floor(n);
-    };
-    for (let y = 0; y < px; y++) {
-      for (let x = 0; x < px; x++) {
-        const n = hash(x * 0.09, y * 0.09);
-        const n2 = hash(x * 0.31 + 4, y * 0.27);
-        const n3 = hash(x * 0.8, y * 0.8);
-        let v = 206 + n * 24 + n2 * 14 + n3 * 8;
-        const i = (y * px + x) * 4;
-        aImg.data[i] = Math.min(255, v + 4);
-        aImg.data[i + 1] = Math.min(255, v + 6);
-        aImg.data[i + 2] = Math.min(255, v + 10);
-        aImg.data[i + 3] = 255;
-        const bv = 108 + n * 72 + n3 * 36;
-        bImg.data[i] = bImg.data[i + 1] = bImg.data[i + 2] = bv;
-        bImg.data[i + 3] = 255;
-        const rv = 208 + n2 * 28;
-        rImg.data[i] = rImg.data[i + 1] = rImg.data[i + 2] = rv;
-        rImg.data[i + 3] = 255;
-      }
-    }
-    ax.putImageData(aImg, 0, 0);
-    bx.putImageData(bImg, 0, 0);
-    rx.putImageData(rImg, 0, 0);
-    // Warm amber pools under the inner-wall sconces.
-    const toPx = (w) => ((w + MAP_HALF) / MAP_WORLD) * px;
-    const pool = (wx, wz, rad, alpha) => {
-      const u = toPx(wx), v = toPx(wz), r = (rad / MAP_WORLD) * px;
-      const g = ax.createRadialGradient(u, v, 0, u, v, r);
-      g.addColorStop(0, `rgba(255,176,72,${alpha})`);
-      g.addColorStop(0.45, `rgba(255,140,40,${alpha * 0.38})`);
-      g.addColorStop(1, "rgba(255,140,40,0)");
-      ax.fillStyle = g;
-      ax.beginPath(); ax.arc(u, v, r, 0, Math.PI * 2); ax.fill();
-    };
-    for (let t = -MAP_HALF + 10; t <= MAP_HALF - 10; t += 16) {
-      pool(t, -MAP_HALF + 5.5, 11, 0.32);
-      pool(t, MAP_HALF - 5.5, 11, 0.32);
-      pool(-MAP_HALF + 5.5, t, 11, 0.32);
-      pool(MAP_HALF - 5.5, t, 11, 0.32);
-    }
-    for (let i = 0; i < 480; i++) {
-      const x = hash(i, 2) * px, y = hash(i, 5) * px;
-      ax.strokeStyle = `rgba(${30 + hash(i, 7) * 18},${38 + hash(i, 8) * 16},${24},${0.32 + hash(i, 9) * 0.38})`;
-      ax.lineWidth = 1;
-      ax.beginPath();
-      ax.moveTo(x, y);
-      ax.lineTo(x + (hash(i, 11) - 0.5) * 7, y - 3 - hash(i, 12) * 6);
-      ax.stroke();
-    }
-    for (let i = 0; i < 80; i++) {
-      const x = hash(i, 21) * px, y = hash(i, 22) * px;
-      ax.strokeStyle = "rgba(62,48,32,0.42)";
-      ax.lineWidth = 1.2;
-      ax.beginPath();
-      ax.moveTo(x, y);
-      ax.lineTo(x + 8 + hash(i, 23) * 10, y + (hash(i, 24) - 0.5) * 4);
-      ax.stroke();
-    }
-    const map = new THREE.CanvasTexture(albedo);
-    const bumpMap = new THREE.CanvasTexture(bump);
-    const roughnessMap = new THREE.CanvasTexture(rough);
-    [map, bumpMap, roughnessMap].forEach((t) => {
-      t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
-      t.anisotropy = LOW_QUALITY ? 1 : 4;
-    });
-    map.encoding = THREE.sRGBEncoding;
-    return { map, bumpMap, roughnessMap };
-  }
-  const snowMaps = makeSnowMaps();
-  const groundGeo = new THREE.PlaneGeometry(MAP_WORLD, MAP_WORLD, LOW_QUALITY ? 32 : 64, LOW_QUALITY ? 32 : 64);
-  {
-    const pos = groundGeo.attributes.position;
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i), y = pos.getY(i);
-      pos.setZ(i, Math.sin(x * 0.37) * Math.cos(y * 0.29) * 0.04 + Math.sin(x * 1.1 + y * 0.7) * 0.018);
-    }
-    groundGeo.computeVertexNormals();
-  }
   const ground = new THREE.Mesh(
-    groundGeo,
-    new THREE.MeshStandardMaterial({
-      map: snowMaps.map,
-      bumpMap: snowMaps.bumpMap,
-      bumpScale: 0.08,
-      roughnessMap: snowMaps.roughnessMap,
-      roughness: 0.92,
-      metalness: 0.02,
-    })
+    new THREE.PlaneGeometry(MAP_WORLD, MAP_WORLD),
+    new THREE.MeshStandardMaterial({ map: makeGroundTex(theme.ground), roughness: 1, metalness: 0 })
   );
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
   scene.add(ground);
-  // Sparse dark twigs poking through the snow. Visual only — not map RNG.
-  {
-    const twigMat = new THREE.MeshStandardMaterial({ color: 0x3a3224, roughness: 1 });
-    for (let i = 0; i < 70; i++) {
-      const x = (Math.random() * 2 - 1) * (MAP_HALF - 4);
-      const z = (Math.random() * 2 - 1) * (MAP_HALF - 4);
-      const twig = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.28 + Math.random() * 0.22, 0.06), twigMat);
-      twig.position.set(x, 0.16, z);
-      twig.rotation.set((Math.random() - 0.5) * 0.4, Math.random() * Math.PI, (Math.random() - 0.5) * 0.4);
-      twig.castShadow = true;
-      scene.add(twig);
-    }
-  }
 
   let grid = null;
   function buildGrid() {
@@ -582,10 +465,9 @@ export function createArenaGame(options) {
       return t;
     })();
     const brickWallMat = new THREE.MeshStandardMaterial({
-      map: brickFaceTex, roughness: 0.92, metalness: 0.04,
-      emissive: 0x101214, emissiveIntensity: 0.08,
+      map: brickFaceTex, roughness: 0.6, metalness: 0.35,
+      emissive: 0x0b0b0e, emissiveIntensity: 0.35,
     });
-    brickFaceTex.encoding = THREE.sRGBEncoding;
     // Brick texture only on the four upright faces; the top and bottom get the
     // plain dark stone so the wall's top edge doesn't show a grey textured strip.
     // BoxGeometry face order: +x, -x, +y(top), -y(bottom), +z, -z.
@@ -657,120 +539,12 @@ export function createArenaGame(options) {
         arm.position.set((x + ex) / 2, FENCE_H + 0.9, (z + ez) / 2);
         arm.quaternion.setFromUnitVectors(up, new THREE.Vector3(ex - x, 1.4, ez - z).normalize());
         rampart.add(arm);
-        // Red warning beacon on top of every fence post.
-        const lamp = mesh(new THREE.SphereGeometry(0.2, 10, 8), beaconMat);
-        lamp.position.set(x, FENCE_H + 0.28, z);
-        lamp.castShadow = false;
-        rampart.add(lamp);
-        const glow = new THREE.Sprite(new THREE.SpriteMaterial({
-          map: redGlowTex, transparent: true, blending: THREE.AdditiveBlending,
-          depthWrite: false, opacity: 0.9,
-        }));
-        glow.position.set(x, FENCE_H + 0.28, z);
-        glow.scale.set(2.6, 2.6, 1);
-        rampart.add(glow);
-        beaconGlows.push({ sprite: glow, phase: i * 0.7 + (fixed > 0 ? 1.3 : 0) });
       }
     };
-    const beaconMat = new THREE.MeshStandardMaterial({
-      color: 0xff2a22, emissive: 0xff1a12, emissiveIntensity: 2.2, roughness: 0.35, metalness: 0.2,
-    });
-    const redGlowTex = (() => {
-      const c = document.createElement("canvas"); c.width = c.height = 64;
-      const g = c.getContext("2d");
-      const rad = g.createRadialGradient(32, 32, 1, 32, 32, 32);
-      rad.addColorStop(0, "rgba(255,70,60,0.95)");
-      rad.addColorStop(0.4, "rgba(255,40,32,0.4)");
-      rad.addColorStop(1, "rgba(255,40,32,0)");
-      g.fillStyle = rad; g.fillRect(0, 0, 64, 64);
-      return new THREE.CanvasTexture(c);
-    })();
-    const beaconGlows = [];
     barbedFence("x", -WMID, -WMID, WMID); // north
     barbedFence("z", -WMID, -WMID, WMID); // west
     barbedFence("z",  WMID, -WMID, WMID); // east
     barbedFence("x",  WMID, -WMID, WMID); // south (near camera)
-    wallFX.push((t) => {
-      for (const B of beaconGlows) {
-        const f = 0.72 + 0.28 * (0.5 + 0.5 * Math.sin(t * 3.2 + B.phase));
-        B.sprite.material.opacity = f;
-      }
-    });
-
-    // Yellow-and-black hazard stripes on the inner concrete faces, near corners.
-    const hazardTex = (() => {
-      const c = document.createElement("canvas"); c.width = 64; c.height = 64;
-      const g = c.getContext("2d");
-      g.fillStyle = "#e0b423"; g.fillRect(0, 0, 64, 64);
-      g.strokeStyle = "#141414"; g.lineWidth = 10;
-      for (let i = -64; i < 128; i += 18) {
-        g.beginPath(); g.moveTo(i, 64); g.lineTo(i + 64, 0); g.stroke();
-      }
-      const t = new THREE.CanvasTexture(c);
-      t.wrapS = t.wrapT = THREE.RepeatWrapping;
-      t.repeat.set(2, 1);
-      return t;
-    })();
-    const hazardMat = new THREE.MeshStandardMaterial({ map: hazardTex, roughness: 0.7, metalness: 0.08 });
-    const hazard = (w, h, x, y, z, ry) => {
-      const m = mesh(new THREE.PlaneGeometry(w, h), hazardMat);
-      m.position.set(x, y, z);
-      m.rotation.y = ry;
-      rampart.add(m);
-    };
-    const inset = MAP_HALF - 0.02;
-    [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([sx, sz]) => {
-      hazard(3.2, 1.15, sx * (MAP_HALF - 8), 1.15, sz * inset, sz > 0 ? Math.PI : 0);
-      hazard(3.2, 1.15, sx * inset, 1.15, sz * (MAP_HALF - 8), sx > 0 ? -Math.PI / 2 : Math.PI / 2);
-    });
-
-    // Warm amber sconces along the inner wall bases, plus a few real point lights.
-    const amberGlowTex = (() => {
-      const c = document.createElement("canvas"); c.width = c.height = 64;
-      const g = c.getContext("2d");
-      const rad = g.createRadialGradient(32, 32, 1, 32, 32, 32);
-      rad.addColorStop(0, "rgba(255,196,90,0.95)");
-      rad.addColorStop(0.45, "rgba(255,160,50,0.35)");
-      rad.addColorStop(1, "rgba(255,150,40,0)");
-      g.fillStyle = rad; g.fillRect(0, 0, 64, 64);
-      return new THREE.CanvasTexture(c);
-    })();
-    const sconceHousing = new THREE.MeshStandardMaterial({ color: 0x2a2418, roughness: 0.55, metalness: 0.45 });
-    const sconceBulb = new THREE.MeshStandardMaterial({
-      color: 0xffc56a, emissive: 0xff9a28, emissiveIntensity: 1.8, roughness: 0.35, metalness: 0.2,
-    });
-    const placeSconce = (x, z, inwardX, inwardZ) => {
-      const hx = x + inwardX * 0.18, hz = z + inwardZ * 0.18;
-      const boxM = mesh(new THREE.BoxGeometry(0.42, 0.28, 0.22), sconceHousing);
-      boxM.position.set(hx, 1.55, hz);
-      boxM.rotation.y = Math.atan2(inwardX, inwardZ);
-      rampart.add(boxM);
-      const bulb = mesh(new THREE.BoxGeometry(0.22, 0.12, 0.12), sconceBulb);
-      bulb.position.set(x + inwardX * 0.32, 1.48, z + inwardZ * 0.32);
-      bulb.castShadow = false;
-      rampart.add(bulb);
-      const glow = new THREE.Sprite(new THREE.SpriteMaterial({
-        map: amberGlowTex, transparent: true, blending: THREE.AdditiveBlending,
-        depthWrite: false, opacity: 0.85,
-      }));
-      glow.position.set(x + inwardX * 0.4, 1.35, z + inwardZ * 0.4);
-      glow.scale.set(3.4, 3.4, 1);
-      rampart.add(glow);
-    };
-    for (let t = -MAP_HALF + 10; t <= MAP_HALF - 10; t += 16) {
-      placeSconce(t, -MAP_HALF, 0, 1);
-      placeSconce(t, MAP_HALF, 0, -1);
-      placeSconce(-MAP_HALF, t, 1, 0);
-      placeSconce(MAP_HALF, t, -1, 0);
-    }
-    [
-      [0, -MAP_HALF + 2.2], [0, MAP_HALF - 2.2],
-      [-MAP_HALF + 2.2, 0], [MAP_HALF - 2.2, 0],
-    ].forEach(([x, z]) => {
-      const pl = new THREE.PointLight(0xffb15a, LOW_QUALITY ? 0.85 : 1.35, 24, 2);
-      pl.position.set(x, 2.4, z);
-      rampart.add(pl);
-    });
 
     // -- Four corner beacon towers: a tall dark shaft banded with gold, GULAG
     //    plaques on every face, a crenellated crown and a glowing gold lantern.
@@ -3718,6 +3492,9 @@ export function createArenaGame(options) {
     scene.background = skyTex;
     applyFog();
     if (name === "game") makeGulagDecal();
+    const newTex = makeGroundTex(theme.ground);
+    ground.material.map.dispose();
+    ground.material.map = newTex;
     ground.material.needsUpdate = true;
     buildGrid();
     border.material.color.setHex(theme.border);

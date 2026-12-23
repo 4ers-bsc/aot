@@ -121,56 +121,10 @@ export const WALL_THEME = {
   glow: 0xffd23a, glowEmissive: 0xffb400,
   crystal: 0xffc84a, crystalEmissive: 0xd2920a,
   drawFace(g, W, H) {
-    // Weathered concrete curtain face: formwork seams, pour joints, stains,
-    // and a light coping bevel. Tiles left-to-right along each wall run.
-    const img = g.createImageData(W, H);
-    const d = img.data;
-    const hash = (x, y) => {
-      const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
-      return n - Math.floor(n);
-    };
-    for (let y = 0; y < H; y++) {
-      for (let x = 0; x < W; x++) {
-        const n = hash(x * 0.17, y * 0.21);
-        const n2 = hash(x * 0.71 + 9, y * 0.63);
-        const streak = hash(Math.floor(x / 7), y * 0.04);
-        let v = 86 + n * 26 + n2 * 12 - streak * 10;
-        if (y % 32 < 2) v -= 20;
-        if (x % 64 < 2) v -= 16;
-        if (hash(Math.floor(x / 5), 3) > 0.72) v -= (y / H) * 18;
-        const i = (y * W + x) * 4;
-        d[i] = v + 3;
-        d[i + 1] = v + 2;
-        d[i + 2] = v;
-        d[i + 3] = 255;
-      }
-    }
-    g.putImageData(img, 0, 0);
-
-    g.strokeStyle = "rgba(22,22,24,0.42)";
-    g.lineWidth = 1;
-    for (let k = 0; k < 8; k++) {
-      let px = hash(k, 1) * W, py = hash(k, 2) * H;
-      g.beginPath();
-      g.moveTo(px, py);
-      for (let s = 0; s < 5; s++) {
-        px += (hash(k, s + 3) - 0.5) * 34;
-        py += hash(k, s + 8) * 16;
-        g.lineTo(px, py);
-      }
-      g.stroke();
-    }
-
-    const top = g.createLinearGradient(0, 0, 0, 16);
-    top.addColorStop(0, "rgba(214,218,224,0.32)");
-    top.addColorStop(1, "rgba(214,218,224,0)");
-    g.fillStyle = top;
-    g.fillRect(0, 0, W, 16);
-
-    const bot = g.createLinearGradient(0, H - 20, 0, H);
-    bot.addColorStop(0, "rgba(0,0,0,0)");
-    bot.addColorStop(1, "rgba(0,0,0,0.36)");
-    g.fillStyle = bot;
-    g.fillRect(0, H - 20, W, 20);
+    // Near-black bricks in a running bond, every seam a glowing white neon line.
+    neonBricks(g, W, H, {
+      rows: 4, cols: 4, gap: 6,
+      tones: ["#0e0e12", "#111116", "#0b0b0e", "#141419"],
+    });
   },
 };
