@@ -182,17 +182,8 @@ textarea:focus {
 
 /* ===== Atmosphere ===== */
 .world-vignette {
-  /* Viewport effects over the fixed battlefield — fixed like the arena mount
-     so they never stretch with the scrolling landing document. */
-  position: fixed;
-  inset: 0;
-  z-index: 1;
-  /* Uniform darkening layer + a heavier edge falloff: keeps the map readable
-     as a backdrop while pushing focus onto the hero content. Hidden in-game. */
-  background:
-    radial-gradient(circle at center, rgba(0, 0, 0, 0.04) 38%, rgba(0, 0, 0, 0.42) 100%),
-    linear-gradient(rgba(0, 0, 0, 0.06), rgba(0, 0, 0, 0.06));
-  pointer-events: none;
+  /* Homepage arena reads cleanly to the left and right edges. */
+  display: none;
 }
 
 .world-grain {
