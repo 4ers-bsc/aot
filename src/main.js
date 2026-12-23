@@ -655,11 +655,12 @@ function bindSnowSwitch(gameApi) {
   root.addEventListener("click", (e) => {
     const btn = e.target.closest("button[data-snow]");
     if (!btn) return;
-    const choice = Number(btn.dataset.snow) === 1 ? 1 : 2;
+    const raw = Number(btn.dataset.snow);
+    const choice = raw >= 1 && raw <= 5 ? raw : 3;
     gameApi.setSnowChoice?.(choice);
     sync(choice);
   });
-  sync(gameApi.getSnowChoice?.() || 2);
+  sync(gameApi.getSnowChoice?.() || 3);
 }
 
 const game = createArenaGame({

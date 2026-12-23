@@ -11,7 +11,7 @@ import * as THREE from "three";
 import { escapeHtml } from "./utils.js";
 import { APPEARANCE_PRESETS } from "./appearance.js";
 import { WALL_THEME } from "./wallThemes.js";
-import { getSnowPack, getSculptedSnowPack, warmSnowPacks } from "./snowStyles.js";
+import { getSnowStylePack, warmSnowPacks } from "./snowStyles.js";
 import { initSfx, setSfxEnabled, playSfx, setWaterLoop } from "./sound.js";
 
 const TILE = 2;
@@ -260,16 +260,19 @@ export function createArenaGame(options) {
   scene.add(ground);
 
   const snowAnisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
-  let snowChoice = 2;
+  const SNOW_DEFAULT = 3;
+  function normalizeSnowChoice(choice) {
+    const n = Number(choice);
+    return n === 1 || n === 2 || n === 3 || n === 4 || n === 5 ? n : SNOW_DEFAULT;
+  }
+  let snowChoice = SNOW_DEFAULT;
   try {
     const saved = Number(localStorage.getItem("gulag_snow_choice"));
-    if (saved === 1 || saved === 2) snowChoice = saved;
+    snowChoice = normalizeSnowChoice(saved);
   } catch (_) { /* private mode */ }
   function applySnowStyle(choice = snowChoice) {
-    snowChoice = choice === 1 ? 1 : 2;
-    const pack = snowChoice === 2
-      ? getSculptedSnowPack({ anisotropy: snowAnisotropy })
-      : getSnowPack({ lowQuality: LOW_QUALITY, anisotropy: snowAnisotropy });
+    snowChoice = normalizeSnowChoice(choice);
+    const pack = getSnowStylePack(snowChoice, { lowQuality: LOW_QUALITY, anisotropy: snowAnisotropy });
     const mat = ground.material;
     mat.map = pack.albedo;
     mat.bumpMap = pack.bump || null;
@@ -4666,7 +4669,7 @@ function stubApi() {
     setMapVariant: noop, showMapToggle: noop, showRaiderCount: noop, setAiCount: noop,
     setPing: noop, openSettings: noop, setPlayerAppearance: noop,
     showHomeScene: noop,
-    setSnowChoice: noop, getSnowChoice: () => 2,
+    setSnowChoice: noop, getSnowChoice: () => 3,
     mountAppearancePreview: () => null
   };
 }
