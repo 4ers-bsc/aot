@@ -21,6 +21,10 @@ export const html = `
           <span class="go-summary-num" id="gameOverTime">0:00</span>
           <span class="go-summary-label">Time</span>
         </div>
+        <div class="go-summary-item hidden" id="gameOverDamageWrap">
+          <span class="go-summary-num" id="gameOverDamage">0</span>
+          <span class="go-summary-label">Damage</span>
+        </div>
       </div>
       <div class="standings-list" id="gameOverStandings"></div>
       <div class="game-over-stats">
@@ -37,7 +41,11 @@ export const html = `
         </div>
       </div>
       <button class="game-over-retry hidden" id="gameOverRetryBtn" type="button">Retry Payout</button>
-      <button class="game-over-menu hidden" id="gameOverMenuBtn" type="button">Main Menu</button>
+      <div class="game-over-actions">
+        <button class="game-over-menu hidden" id="gameOverPlayAgainBtn" type="button">Play Again</button>
+        <button class="game-over-menu hidden" id="gameOverHomeBtn" type="button">Back to Home</button>
+        <button class="game-over-menu hidden" id="gameOverMenuBtn" type="button">Main Menu</button>
+      </div>
     </div>
   </div>
 `;

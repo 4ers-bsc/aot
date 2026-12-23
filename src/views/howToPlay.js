@@ -9,6 +9,7 @@ export const html = `
         <div class="row"><span>Pan camera</span><span class="k">click + drag</span></div>
         <div class="row"><span>Zoom</span><span class="k">mouse wheel</span></div>
         <div class="row"><span>Switch weapon</span><span class="k">press 1 – 4 (or click the hotbar)</span></div>
+        <div class="row"><span>Dash</span><span class="k">Space or Shift · 3.5s cooldown</span></div>
         <div class="row"><span>Menu</span><span class="k">Esc</span></div>
         <div class="divider"></div>
         <div class="section">WEAPONS — SWAP ANYTIME WITH 1 – 4</div>

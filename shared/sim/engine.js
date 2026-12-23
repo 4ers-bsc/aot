@@ -4,7 +4,7 @@
 import {
   PLAYER_HP, PLAYER_SPEED, BODY_R, RIVER_SLOW, RIVER_ATK, MAP_LIMIT,
   TICK_DT, DISCONNECT_GRACE_SEC, DASH_SPEED, DASH_DURATION, DASH_COOLDOWN,
-  ZONE_TICK_SEC, ZONE_TICK_DAMAGE, WEAPONS, weaponForSlot, zoneRadiusAt,
+  ZONE_TICK_SEC, ZONE_TICK_DAMAGE, WEAPONS, weaponForSlot, zoneRadiusAt, zoneStateAt,
   isAllowedMaxPlayers,
 } from "./constants.js";
 import {
@@ -114,12 +114,19 @@ export class MatchSimulation {
         weapon: p.weapon, slot: p.slot,
         dead: p.dead, connected: p.connected,
         dashCd: +p.dashCd.toFixed(3),
+        cds: {
+          sword: +p.cd.sword.toFixed(3),
+          pistol: +p.cd.pistol.toFixed(3),
+          sniper: +p.cd.sniper.toFixed(3),
+          frag: +p.cd.frag.toFixed(3),
+        },
       });
     }
+    const zone = zoneStateAt(this.elapsed, this.durationSec);
     return {
       tick: this.tick,
       t: +this.elapsed.toFixed(3),
-      zone: { radius: +zoneRadiusAt(this.elapsed, this.durationSec).toFixed(3) },
+      zone: { radius: +zone.radius.toFixed(3), active: zone.active },
       players,
       ended: this.ended,
       winnerId: this.winnerId,
@@ -312,16 +319,17 @@ export class MatchSimulation {
   }
 
   _zone(dt) {
-    const radius = zoneRadiusAt(this.elapsed, this.durationSec);
+    const zone = zoneStateAt(this.elapsed, this.durationSec);
+    if (!zone.active) return;
     this.zoneAcc += dt;
     if (this.zoneAcc < ZONE_TICK_SEC) return;
     this.zoneAcc -= ZONE_TICK_SEC;
     for (const p of this.players.values()) {
       if (p.dead) continue;
       const d = Math.hypot(p.x, p.z);
-      if (d > radius) {
+      if (d > zone.radius) {
         this._applyDamage(p, ZONE_TICK_DAMAGE, null, "zone");
-        this.events.push({ type: "zone", id: p.id, dmg: ZONE_TICK_DAMAGE, hp: p.hp, radius });
+        this.events.push({ type: "zone", id: p.id, dmg: ZONE_TICK_DAMAGE, hp: p.hp, radius: zone.radius });
       }
     }
   }

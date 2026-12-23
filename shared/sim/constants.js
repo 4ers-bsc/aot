@@ -23,17 +23,19 @@ export const TICK_DT = 1 / TICK_HZ; // 50ms
 export const TICK_MS = 50;
 export const DISCONNECT_GRACE_SEC = 15;
 
-export const DASH_SPEED = 22;
-export const DASH_DURATION = 0.18;
+// Matches src/game.js combat-feel dash: 7.2 units over 0.16s, 3.5s cooldown.
+export const DASH_DIST = 7.2;
+export const DASH_DURATION = 0.16;
+export const DASH_SPEED = DASH_DIST / DASH_DURATION;
 export const DASH_COOLDOWN = 3.5;
 
-// Shrinking danger zone. Radius is world units from origin. Outside the
-// current radius, fighters take ZONE_TICK_DAMAGE every ZONE_TICK_SEC.
+// Shrinking danger zone — last 120s of a PvP match, same as src/game.js.
+// Outside the current radius, fighters take ZONE_TICK_DAMAGE every ZONE_TICK_SEC.
 export const ZONE_TICK_SEC = 1;
 export const ZONE_TICK_DAMAGE = 4;
-export const ZONE_START_RADIUS = 72;
-export const ZONE_END_RADIUS = 10;
-export const ZONE_SHRINK_START_FRAC = 0.2; // hold full arena for the first 20%
+export const ZONE_SHRINK_SEC = 120;
+export const ZONE_START_RADIUS = MAP_HALF * 0.92;
+export const ZONE_END_RADIUS = 9;
 
 export const WEAPONS = {
   sword:  { id: "sword",   name: "Sword",   atk: 25, atkVar: 3, cd: 0.7,  range: 2.4, ranged: false },
@@ -72,10 +74,20 @@ export function weaponForSlot(slot) {
   return WEAPONS[id];
 }
 
-export function zoneRadiusAt(elapsedSec, durationSec) {
+export function zoneStateAt(elapsedSec, durationSec) {
   const dur = Math.max(1, durationSec || 300);
-  const start = dur * ZONE_SHRINK_START_FRAC;
-  if (elapsedSec <= start) return ZONE_START_RADIUS;
-  const t = Math.min(1, (elapsedSec - start) / Math.max(0.001, dur - start));
-  return ZONE_START_RADIUS + (ZONE_END_RADIUS - ZONE_START_RADIUS) * t;
+  const windowSec = Math.min(ZONE_SHRINK_SEC, dur);
+  const startAt = Math.max(0, dur - windowSec);
+  if (elapsedSec < startAt) {
+    return { active: false, radius: MAP_HALF };
+  }
+  const t = Math.min(1, (elapsedSec - startAt) / Math.max(0.001, windowSec));
+  return {
+    active: true,
+    radius: ZONE_START_RADIUS + (ZONE_END_RADIUS - ZONE_START_RADIUS) * t,
+  };
+}
+
+export function zoneRadiusAt(elapsedSec, durationSec) {
+  return zoneStateAt(elapsedSec, durationSec).radius;
 }

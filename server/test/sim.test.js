@@ -149,7 +149,7 @@ describe("danger zone", () => {
     p.x = 49; p.z = 49;
     sim.players.get("b").x = 0;
     sim.players.get("b").z = 0;
-    // duration 10s, shrink starts at 2s. Step past that plus a zone tick.
+    // 10s match: the 120s shrink window covers the whole fight, so the rim is unsafe.
     for (let i = 0; i < 80; i++) sim.step(TICK_DT);
     assert.ok(p.hp <= PLAYER_HP - ZONE_TICK_DAMAGE);
     assert.equal(sim.players.get("b").hp, PLAYER_HP);

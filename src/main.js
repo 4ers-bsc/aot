@@ -11,7 +11,6 @@ import { mountViews } from "./views/index.js";
 import { initHomeAnimations } from "./home-anim.js";
 import { initHomeTutorial } from "./tutorial.js";
 import { initAdmin } from "./admin.js";
-import { initHomeChat } from "./chat.js";
 import { APPEARANCE_PRESETS } from "./appearance.js";
 import { createRoomClient, gameServerUrl } from "./net/roomClient.js";
 
@@ -235,6 +234,8 @@ const els = {
   gameOverLosses: document.getElementById("gameOverLosses"),
   gameOverName: document.getElementById("gameOverName"),
   gameOverMenuBtn: document.getElementById("gameOverMenuBtn"),
+  gameOverPlayAgainBtn: document.getElementById("gameOverPlayAgainBtn"),
+  gameOverHomeBtn: document.getElementById("gameOverHomeBtn"),
   logFeed: document.getElementById("logFeed")
 };
 
@@ -270,18 +271,6 @@ const state = {
   matchDurations: { 2: 300, 5: 420 },
   presenceChannel: null,
 };
-
-// Home-screen broadcast chat + host-run Yes/No vote. Reads (messages, tally,
-// online count) are public and realtime; posting and running votes are gated to
-// the host via f10admin. refreshAuth() is called on every session change so the
-// host controls appear only for the operator; setOnline() is fed by the same
-// presence count the home screen shows.
-const homeChat = initHomeChat({
-  supabase,
-  getUser: () => state.user,
-  getProfile: () => state.profile,
-  signIn: () => signIn(),
-});
 
 // ---------------------------------------------------------------------------
 // Pending-deposit persistence. A confirmed on-chain deposit that hasn't bought
@@ -337,9 +326,7 @@ async function isUnderMaintenance() {
 
 // Replace the whole page with a blocking "under maintenance" notice. Sits above
 // every other overlay (incl. the ops dashboard) so no game button or shortcut
-// works — the one intentional exception is the broadcast chat, which the caller
-// keeps live and lifts above this backdrop (see the maintenance gate in init()
-// and body.maintenance-on in styles.css) so players can still read host updates.
+// works while the arena is down.
 function showMaintenance() {
   document.getElementById("appLoading")?.remove();
   if (document.getElementById("maintenanceOverlay")) return;
@@ -440,8 +427,6 @@ function renderOnlineCount(count) {
   if (els.pvpLobbyOnline) {
     els.pvpLobbyOnline.textContent = `${count} player${count === 1 ? "" : "s"} online`;
   }
-  // Mirror the same count into the chat popup header.
-  homeChat.setOnline(count);
 }
 
 // ---------------------------------------------------------------------------
@@ -684,6 +669,27 @@ const game = createArenaGame({
   onResultSuggestion: (result, standings) => {
     reportResult(result, { standings }).catch((err) => console.error(err));
   },
+  onDemoResult: (result, standings, stats) => {
+    if (state.match?.mode !== "demo" || state.match.finished) return;
+    state.match.finished = true;
+    const win = result === "win";
+    showGameOver(
+      win ? "win" : "loss",
+      win ? "Demo victory — you were the last fighter standing." : "Demo defeat — you were eliminated.",
+      standings,
+      null,
+      stats?.kills ?? 0,
+      stats?.timeMs ?? 0
+    );
+    const dmgEl = document.getElementById("gameOverDamage");
+    const dmgWrap = document.getElementById("gameOverDamageWrap");
+    if (dmgEl) dmgEl.textContent = String(stats?.damage ?? 0);
+    dmgWrap?.classList.remove("hidden");
+    els.gameOverPrize?.classList.add("hidden");
+    els.gameOverMenuBtn.classList.add("hidden");
+    els.gameOverPlayAgainBtn?.classList.remove("hidden");
+    els.gameOverHomeBtn?.classList.remove("hidden");
+  },
   // HUD menu button (top-right): open the in-game menu, same as pressing Esc.
   // Settings stays reachable through that menu's Settings entry.
   onMenu: () => {
@@ -797,6 +803,11 @@ function bindUi() {
   // Returning to the menu after a match fully reloads the page. This guarantees a
   // clean slate (3D scene, realtime channel, match state) for the next game.
   els.gameOverMenuBtn.addEventListener("click", () => { window.location.reload(); });
+  els.gameOverPlayAgainBtn?.addEventListener("click", () => {
+    hideGameOver();
+    startDemo();
+  });
+  els.gameOverHomeBtn?.addEventListener("click", () => { leaveMatch({ skipConfirm: true }); });
   document.getElementById("gameOverRetryBtn")?.addEventListener("click", () => retryPayout());
   els.pvpSizeClose.addEventListener("click", () => els.pvpSizeOverlay.classList.remove("show"));
   els.pvpSizeOverlay.addEventListener("pointerdown", (e) => {
@@ -915,14 +926,9 @@ async function init() {
 
   if (statusEl) statusEl.textContent = "Connecting…";
   // Gate the whole app on the maintenance switch before anything else boots.
-  // The arena stays down, but the broadcast chat is kept live and promoted to a
-  // full-screen panel (see showMaintenance + styles.css): force it open so it
-  // shows regardless of the saved collapse pref, and keep the online-count
-  // presence running so its header stays accurate while players wait.
   if (await isUnderMaintenance()) {
     clearInterval(tick);
     showMaintenance();
-    homeChat.open();
     startOnlinePresence();
     return;
   }
@@ -1065,7 +1071,6 @@ async function handleSession(session) {
     await teardownMatch();
     game.clearAll();
     showLobby();
-    homeChat.refreshAuth().catch((e) => console.error("chat auth refresh:", e));
     setStatus("Connect a Solana wallet to begin.");
     return;
   }
@@ -1086,9 +1091,6 @@ async function handleSession(session) {
     return;
   }
   showLobby();
-  // Reveal the host chat controls if this wallet is the operator, and load the
-  // player's own vote for any running poll.
-  homeChat.refreshAuth().catch((e) => console.error("chat auth refresh:", e));
   // First sign-in: no name/avatar chosen yet → prompt the player to pick.
   maybePromptOnboarding();
   // Restore a deposit that was confirmed on-chain but never spent on a seat
@@ -1208,7 +1210,8 @@ function startDemo() {
   game.setView("game");
   game.setLocalUser({ userId: state.user?.id ?? null, displayName: state.profile?.display_name || "You", level: localLevel() });
   game.setMatchNumber(null); // demo matches have no match number
-  game.useAiFoe();          // single AI raider opponent
+  game.useAiFoe();
+  game.setAiCount(4);       // demo battle royale: raiders also fight each other
   game.generateMap("demo-" + Date.now());
   game.resetForMatch();
   game.showMapToggle(true);
@@ -1360,6 +1363,9 @@ function showGameOver(result, reason, standings = [], prizeAmount = null, kills 
   }
   // Hide menu button while payout is in-flight; show it for losses immediately
   els.gameOverMenuBtn.classList.toggle("hidden", win && prizeAmount === "pending");
+  els.gameOverPlayAgainBtn?.classList.add("hidden");
+  els.gameOverHomeBtn?.classList.add("hidden");
+  document.getElementById("gameOverDamageWrap")?.classList.add("hidden");
   els.gameOver.classList.remove("hidden");
 }
 
