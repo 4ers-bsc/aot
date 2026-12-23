@@ -4144,8 +4144,8 @@ function buildHud() {
   };
 
   const hint = add(TOUCH_INPUT
-    ? '<div class="hint game-ui"><span class="key">tap</span> move &middot; <span class="key">tap rival</span> attack &middot; <span class="key">hotbar</span> swap weapon &middot; <span class="key">drag</span> pan &middot; <span class="key">pinch</span> zoom</div>'
-    : '<div class="hint game-ui"><span class="key">wasd</span> move &middot; <span class="key">click</span> move &middot; <span class="key">click rival</span> attack &middot; <span class="key">1&ndash;4</span> swap weapon &middot; <span class="key">drag</span> pan &middot; <span class="key">scroll</span> zoom &middot; <span class="key">Esc</span> leave</div>');
+    ? '<div class="hint game-ui"><span class="key">tap</span> move &middot; <span class="key">tap rival</span> attack &middot; <span class="key">hotbar</span> swap weapon &middot; <span class="key">Space/Shift</span> dash (3.5s) &middot; <span class="key">drag</span> pan &middot; <span class="key">pinch</span> zoom</div>'
+    : '<div class="hint game-ui"><span class="key">wasd</span> move &middot; <span class="key">click</span> move &middot; <span class="key">click rival</span> attack &middot; <span class="key">1&ndash;4</span> swap weapon &middot; <span class="key">Space/Shift</span> dash (3.5s) &middot; <span class="key">drag</span> pan &middot; <span class="key">scroll</span> zoom &middot; <span class="key">Esc</span> leave</div>');
   const matchTimerEl = add('<div class="match-timer game-ui">0:00</div>');
   const matchNoEl = add('<div class="match-no game-ui"></div>');
   const coords = add('<div class="coords game-ui">x 0.0 &middot; z 0.0</div>');
@@ -4173,13 +4173,14 @@ function buildHud() {
     <div class="ki-row"><span class="ki-key">Drag</span><span class="ki-desc">Pan camera</span></div>
     <div class="ki-row"><span class="ki-key">Pinch</span><span class="ki-desc">Zoom</span></div>
     <div class="ki-row"><span class="ki-key">Hotbar 1–4</span><span class="ki-desc">Select weapon</span></div>
+    <div class="ki-row"><span class="ki-key">Space / Shift</span><span class="ki-desc">Dash · 3.5s cooldown</span></div>
     <div class="ki-row"><span class="ki-key">Frag ring</span><span class="ki-desc">Throw range</span></div>`
     : `<div class="ki-row"><span class="ki-key">Click</span><span class="ki-desc">Move / Attack</span></div>
     <div class="ki-row"><span class="ki-key">Drag</span><span class="ki-desc">Pan camera</span></div>
     <div class="ki-row"><span class="ki-key">Scroll</span><span class="ki-desc">Zoom</span></div>
     <div class="ki-row"><span class="ki-key">WASD</span><span class="ki-desc">Move</span></div>
     <div class="ki-row"><span class="ki-key">1–4</span><span class="ki-desc">Select weapon</span></div>
-    <div class="ki-row"><span class="ki-key">Space / Shift</span><span class="ki-desc">Dash</span></div>
+    <div class="ki-row"><span class="ki-key">Space / Shift</span><span class="ki-desc">Dash · 3.5s cooldown</span></div>
     <div class="ki-row"><span class="ki-key">Tab</span><span class="ki-desc">Scoreboard</span></div>
     <div class="ki-row"><span class="ki-key">Esc</span><span class="ki-desc">Leave match</span></div>
     <div class="ki-row"><span class="ki-key">Frag ring</span><span class="ki-desc">Throw range</span></div>`;
@@ -4222,6 +4223,7 @@ function buildHud() {
           <div class="row"><span>Pan camera</span><span class="k">click + drag</span></div>
           <div class="row"><span>Zoom</span><span class="k">mouse wheel</span></div>
           <div class="row"><span>Weapons</span><span class="k">keys 1 – 4</span></div>
+          <div class="row"><span>Dash</span><span class="k">Space or Shift · 3.5s cooldown</span></div>
           <div class="row"><span>Leave match</span><span class="k">Esc</span></div>
         </div>
         <div class="tab-body hidden cmd-list" data-body="commands">

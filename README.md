@@ -57,13 +57,11 @@ network" prompt — the cluster follows the RPC endpoint the app uses.
 
 ## Theme
 
-The default website UI is **black and red**: every colour sits on one crimson
+The website UI is **black and red only**: every colour sits on one crimson
 ramp (hue 356°) — black surfaces, red accents and red-tinted off-whites for
 text. The tokens live at the top of `src/styles.css`; the legacy `--gold-*`
-names are kept for compatibility but hold reds. A bottom-left palette picker
-can switch the UI chrome to Arctic Ice, Crimson, Emerald Ops, or Amber Gold
-without changing layout or the 3D arena. The arena keeps its original palette,
-except the river, which is blood-red.
+names are kept for compatibility but hold reds. The 3D arena keeps its
+original palette, except the river, which is blood-red.
 
 > The escrow account must also hold a little **SOL** to pay transaction fees and
 > the one-time rent when a winner's token account has to be created.
