@@ -306,7 +306,7 @@ Deno.serve(async (req: Request) => {
     const depositWallet = String(body?.deposit_wallet ?? "").trim();
     const displayName   = body?.display_name ?? null;
 
-    if (![2, 5, 10].includes(maxPlayers)) return fail("max_players must be 2, 5, or 10");
+    if (![2, 5].includes(maxPlayers)) return fail("max_players must be 2 or 5");
     if (!depositTx)     return fail("deposit_tx is required");
     if (!isTxSig(depositTx)) return fail("deposit_tx is not a valid transaction signature");
     if (!depositWallet) return fail("deposit_wallet is required");

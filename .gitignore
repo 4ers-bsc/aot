@@ -8,3 +8,6 @@ dist/
 .env.local
 .env.*.local
 supabase/functions/.env
+server/node_modules/
+server/.wrangler/
+server/.dev.vars

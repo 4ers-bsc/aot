@@ -3,6 +3,7 @@ export const html = `
   <div class="pvp-lobby hidden" id="pvpLobby">
     <div class="pvp-lobby-card">
       <div class="pvp-lobby-title">FINDING MATCH</div>
+      <div class="pvp-lobby-meta" id="pvpLobbyRoomsHint">2-player and 5-player · 20 rooms each</div>
       <div class="pvp-lobby-spinner">
         <div class="pvp-spinner-ring"></div>
       </div>

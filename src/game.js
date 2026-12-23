@@ -2162,6 +2162,17 @@ export function createArenaGame(options) {
   let kills = 0;
   let viewIsGame = false;
   let localUserId = null;
+  // Authoritative Durable Object path. False in demo and when
+  // VITE_GAME_SERVER_URL is unset — those keep the existing local/Realtime sim.
+  let authoritative = false;
+  let dashHeld = false;
+  let authDashPulse = 0;
+  let authZone = { active: false, radius: MAP_HALF };
+  let authAttackPulse = 0;
+  let authAimX = 0;
+  let authAimZ = 0;
+  let lastMoveX = 0;
+  let lastMoveZ = 0;
 
   // -- Combat ---------------------------------------------------------------
   const ARRIVE = 0.06;
@@ -2260,6 +2271,11 @@ export function createArenaGame(options) {
   }
   function applyDamage(def, dmg, bySelf = false) {
     if (def.dead) return;
+    // Server owns HP / elims in authoritative PvP. Keep the hurt flash only.
+    if (authoritative && foeMode === "net") {
+      def.hurt = 0.18;
+      return;
+    }
     def.hp = Math.max(0, def.hp - dmg);
     def.hurt = 0.18;
     if (bySelf && def !== player) demoDamage += dmg;
@@ -2471,6 +2487,7 @@ export function createArenaGame(options) {
     player.facing = Math.atan2(dashDx, dashDz);
     player.attackTarget = null;
     spawnDashTrail();
+    if (authoritative) authDashPulse = 4;
   }
   function spawnDashTrail() {
     const mesh = new THREE.Mesh(
@@ -2539,6 +2556,19 @@ export function createArenaGame(options) {
     return null;
   }
   function updateDangerZone(dt) {
+    if (authoritative && foeMode === "net") {
+      zoneActive = !!authZone.active && matchPhase === "active" && !resultSent;
+      zoneRing.visible = zoneActive && viewIsGame;
+      if (!zoneActive) {
+        if (zoneWarn) zoneWarn.classList.add("hidden");
+        return;
+      }
+      zoneRadius = authZone.radius;
+      zoneRing.scale.setScalar(zoneRadius);
+      const outside = Math.hypot(player.group.position.x, player.group.position.z) > zoneRadius;
+      if (zoneWarn) zoneWarn.classList.toggle("hidden", !outside || player.dead || settings.hideHud);
+      return; // HP ticks come from the authoritative server
+    }
     const win = zoneWindow();
     zoneActive = !!win && matchPhase === "active" && !resultSent;
     zoneRing.visible = zoneActive && viewIsGame;
@@ -2710,6 +2740,13 @@ export function createArenaGame(options) {
     let dmg = Math.max(1, Math.round(w.atk + (Math.random() * 2 - 1) * w.atkVar));
     if (inRiver(player.group.position.x, player.group.position.z)) dmg = Math.max(1, Math.round(dmg * RIVER_ATK));
     if (foeMode === "net") {
+      authAimX = def.group.position.x;
+      authAimZ = def.group.position.z;
+      authAttackPulse = 4;
+      if (authoritative) {
+        if (w.ranged) fireBullet(player, def, 0, false, w);
+        return true;
+      }
       // Optimistic: apply the same damage locally and tell everyone. All
       // clients compute from the identical dmg, so the target's bar drops
       // instantly here instead of after a network round-trip.
@@ -3016,8 +3053,9 @@ export function createArenaGame(options) {
         if (!canCommitAttack(WEAPONS.frag, dmg)) return;
         markAttack(WEAPONS.frag, dmg);
         player.atkAnim = 0.32;
+        authAimX = tx; authAimZ = tz; authAttackPulse = 4;
         fireGrenade(player, tx, tz, dmg);
-        options.onAttack?.({ fromId: localUserId, targetId: foe.userId, weapon: "frag", dmg, ranged: false, isGrenade: true, tx, tz });
+        if (!authoritative) options.onAttack?.({ fromId: localUserId, targetId: foe.userId, weapon: "frag", dmg, ranged: false, isGrenade: true, tx, tz });
         setMarker(tx, tz, 0xff8800, 0xcc5500);
         selectSlot(prevSlot !== 1 ? prevSlot : 2);
         return;
@@ -3047,8 +3085,9 @@ export function createArenaGame(options) {
         if (!canCommitAttack(WEAPONS.frag, dmg)) return;
         markAttack(WEAPONS.frag, dmg);
         player.atkAnim = 0.32;
+        authAimX = tx; authAimZ = tz; authAttackPulse = 4;
         fireGrenade(player, tx, tz, dmg);
-        options.onAttack?.({ fromId: localUserId, targetId: null, weapon: "frag", dmg, ranged: false, isGrenade: true, tx, tz });
+        if (!authoritative) options.onAttack?.({ fromId: localUserId, targetId: null, weapon: "frag", dmg, ranged: false, isGrenade: true, tx, tz });
         setMarker(tx, tz, 0xff8800, 0xcc5500);
         selectSlot(prevSlot !== 1 ? prevSlot : 2);
         return;
@@ -3241,6 +3280,7 @@ export function createArenaGame(options) {
     if (e.key === "a" || e.key === "A") { wasd.a = true; }
     if (e.key === "s" || e.key === "S") { wasd.s = true; e.preventDefault(); }
     if (e.key === "d" || e.key === "D") { wasd.d = true; }
+    if (authoritative && (e.key === "Shift" || e.code === "ShiftLeft" || e.code === "ShiftRight")) dashHeld = true;
     if (e.key >= "1" && e.key <= "5") selectSlot(parseInt(e.key, 10));
     if ((e.code === "Space" || e.key === "Shift") && !e.repeat) {
       e.preventDefault();
@@ -3268,11 +3308,12 @@ export function createArenaGame(options) {
     if (e.key === "a" || e.key === "A") wasd.a = false;
     if (e.key === "s" || e.key === "S") wasd.s = false;
     if (e.key === "d" || e.key === "D") wasd.d = false;
+    if (e.key === "Shift" || e.code === "ShiftLeft" || e.code === "ShiftRight") dashHeld = false;
   }
   window.addEventListener("keydown", _onKeyDown);
   window.addEventListener("keyup", _onKeyUp);
   // Reset movement keys on blur so held keys don't keep the player moving after alt-tab.
-  function _onBlur() { wasd.w = false; wasd.a = false; wasd.s = false; wasd.d = false; }
+  function _onBlur() { wasd.w = false; wasd.a = false; wasd.s = false; wasd.d = false; dashHeld = false; }
   window.addEventListener("blur", _onBlur);
 
   // -- Home showcase --------------------------------------------------------
@@ -3349,7 +3390,7 @@ export function createArenaGame(options) {
     raiderCountEl.textContent = next;
   });
   raiderCountCtrl.querySelector(".rc-plus").addEventListener("click", () => {
-    const next = Math.min(10, aiRaiders.length + 1);
+    const next = Math.min(5, aiRaiders.length + 1);
     while (aiRaiders.length < next) aiRaiders.push(makeAiRaider(aiRaiders.length));
     while (aiRaiders.length > next) disposeAiRaider(aiRaiders.pop());
     raiderCountEl.textContent = next;
@@ -3524,6 +3565,7 @@ export function createArenaGame(options) {
     };
   }
   function checkResult() {
+    if (authoritative) return;
     if (foeMode === "ai" && viewIsGame && matchPhase === "active" && !resultSent) {
       if (player.dead || player.hp <= 0) {
         resultSent = true;
@@ -3594,6 +3636,7 @@ export function createArenaGame(options) {
   const _timerFallback = setInterval(tickTimer, 1000);
   // Time's up: highest HP among the survivors wins (tie-break by id).
   function resolveByHp() {
+    if (authoritative) return;
     if (resultSent) return;
     resultSent = true;
     controllable = false;
@@ -3659,7 +3702,7 @@ export function createArenaGame(options) {
 
     if (perspective === "player") {
       emitAcc += dt * 1000;
-      if (emitAcc >= EMIT_MS) emitState();
+      if (!authoritative && emitAcc >= EMIT_MS) emitState();
       checkResult();
       tickTimer();
     }
@@ -3842,7 +3885,7 @@ export function createArenaGame(options) {
     showMapToggle(_on) {},
     showRaiderCount(on) { raiderCountCtrl.classList.toggle("hidden", !on); },
     setAiCount(n) {
-      const target = Math.max(1, Math.min(10, n));
+      const target = Math.max(1, Math.min(5, n));
       while (aiRaiders.length < target) aiRaiders.push(makeAiRaider(aiRaiders.length));
       while (aiRaiders.length > target) disposeAiRaider(aiRaiders.pop());
       raiderCountEl.textContent = target;
@@ -4066,6 +4109,113 @@ export function createArenaGame(options) {
       }
     },
     generateMap(seed) { generateMap(seed); buildMinimapStatic(); },
+    setAuthoritative(on) { authoritative = !!on; if (!authoritative) dashHeld = false; },
+    collectLocalIntent() {
+      camera.updateMatrixWorld(false);
+      _wasdR.setFromMatrixColumn(camera.matrixWorld, 0); _wasdR.y = 0; _wasdR.normalize();
+      _wasdF.setFromMatrixColumn(camera.matrixWorld, 1); _wasdF.y = 0; _wasdF.normalize();
+      let mdx = 0, mdz = 0;
+      const anyWasd = wasd.w || wasd.a || wasd.s || wasd.d;
+      if (anyWasd) {
+        if (wasd.w) { mdx += _wasdF.x; mdz += _wasdF.z; }
+        if (wasd.s) { mdx -= _wasdF.x; mdz -= _wasdF.z; }
+        if (wasd.a) { mdx -= _wasdR.x; mdz -= _wasdR.z; }
+        if (wasd.d) { mdx += _wasdR.x; mdz += _wasdR.z; }
+      } else if (player.target) {
+        mdx = player.target.x - player.group.position.x;
+        mdz = player.target.z - player.group.position.z;
+      } else if (player.attackTarget && !player.attackTarget.dead) {
+        const dx = player.attackTarget.group.position.x - player.group.position.x;
+        const dz = player.attackTarget.group.position.z - player.group.position.z;
+        if (Math.hypot(dx, dz) > player.weapon.range) { mdx = dx; mdz = dz; }
+      }
+      const mlen = Math.hypot(mdx, mdz);
+      lastMoveX = mlen > 1e-4 ? mdx / mlen : 0;
+      lastMoveZ = mlen > 1e-4 ? mdz / mlen : 0;
+      let aimX = authAimX, aimZ = authAimZ;
+      if (player.attackTarget) {
+        aimX = player.attackTarget.group.position.x;
+        aimZ = player.attackTarget.group.position.z;
+      } else if (player.target) {
+        aimX = player.target.x; aimZ = player.target.z;
+      }
+      const attack = authAttackPulse > 0 || !!(player.attackTarget && !player.attackTarget.dead);
+      if (authAttackPulse > 0) authAttackPulse -= 1;
+      const dash = authDashPulse > 0 || dashLeft > 0 || dashHeld;
+      if (authDashPulse > 0) authDashPulse -= 1;
+      return {
+        moveX: lastMoveX, moveZ: lastMoveZ,
+        aimX, aimZ, slot: activeSlot,
+        attack, dash,
+      };
+    },
+    applyAuthoritativeSnapshot(snap, localId) {
+      if (!snap || !authoritative) return;
+      if (snap.zone) {
+        authZone = {
+          active: !!snap.zone.active,
+          radius: Number(snap.zone.radius) || MAP_HALF,
+        };
+      }
+      const list = snap.players || [];
+      for (const row of list) {
+        if (row.id === localId) {
+          player.hp = Math.max(0, row.hp);
+          if (player.hp <= 0 && !player.dead) killFighter(player);
+          if (row.cds) {
+            weaponCds.sword = Math.max(0, Number(row.cds.sword) || 0);
+            weaponCds.pistol = Math.max(0, Number(row.cds.pistol) || 0);
+            weaponCds.sniper = Math.max(0, Number(row.cds.sniper) || 0);
+            fragCd = Math.max(0, Number(row.cds.frag) || 0);
+            player.cdTimer = weaponCdLeft(player.weapon?.id);
+          }
+          if (typeof row.dashCd === "number") dashCd = Math.max(0, row.dashCd);
+          const dx = row.x - player.group.position.x;
+          const dz = row.z - player.group.position.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist > 4) {
+            player.group.position.x = row.x;
+            player.group.position.z = row.z;
+          } else if (dist > 0.15) {
+            player.group.position.x += dx * 0.18;
+            player.group.position.z += dz * 0.18;
+          }
+        } else {
+          const f = opponents.get(row.id);
+          if (!f) continue;
+          f.connected = row.connected !== false;
+          f.netTarget = { x: row.x, z: row.z };
+          f.hp = Math.max(0, row.hp);
+          if (typeof row.facing === "number") f.facing = row.facing;
+          if (row.weapon && WEAPONS[row.weapon]) { f.weapon = WEAPONS[row.weapon]; updateWeaponVis(f); }
+          if (row.dead && !f.dead) killFighter(f);
+        }
+      }
+    },
+    applyAuthoritativeEvent(ev) {
+      if (!authoritative || !ev) return;
+      if (ev.type === "hit" || ev.type === "zone") {
+        const id = ev.targetId || ev.id;
+        const target = id === localUserId ? player : opponents.get(id);
+        if (target) {
+          target.hurt = 0.18;
+          if (typeof ev.hp === "number") target.hp = Math.max(0, ev.hp);
+          showHitFeedback(target, ev.dmg || 0, ev.fromId === localUserId);
+        }
+      }
+      if (ev.type === "elim") {
+        const f = ev.id === localUserId ? player : opponents.get(ev.id);
+        if (f && !f.dead) killFighter(f);
+      }
+      if (ev.type === "dash") {
+        const f = ev.id === localUserId ? player : opponents.get(ev.id);
+        if (f === player) spawnDashTrail();
+      }
+      if (ev.type === "grenade" && ev.phase === "explode") {
+        camShake = Math.max(camShake, 0.32);
+        playSfx("frag");
+      }
+    },
     // Populate the landing background with a player + sparring raider. Called
     // whenever the home screen is shown.
     showHomeScene() { showHomeScene(); },

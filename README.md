@@ -34,6 +34,9 @@ network" prompt — the cluster follows the RPC endpoint the app uses.
 | `VITE_SOLANA_RPC_URL` | Override the cluster's public RPC (e.g. a dedicated key) | mainnet RPC |
 | `VITE_BUY_GULAG_URL` | "Buy $GULAG" link (e.g. a Jupiter/Raydium swap URL) | token's Solscan page |
 | `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` | Supabase project | — |
+| `VITE_GAME_SERVER_URL` | Authoritative Cloudflare match-room WebSocket origin. Unset = existing Supabase Realtime PvP path | unset |
+
+PvP lobbies are **2-player** and **5-player** only, with **20 rooms per mode**.
 
 ### Edge functions (Supabase secrets)
 

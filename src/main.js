@@ -12,6 +12,7 @@ import { initHomeAnimations } from "./home-anim.js";
 import { initHomeTutorial } from "./tutorial.js";
 import { initAdmin } from "./admin.js";
 import { APPEARANCE_PRESETS } from "./appearance.js";
+import { createRoomClient, gameServerUrl } from "./net/roomClient.js";
 
 mountViews();
 initHomeAnimations();
@@ -267,7 +268,7 @@ const state = {
   pendingDepositWallet: null, // wallet that signed the deposit, recorded with the seat for payout verification
   // Per-lobby match length, loaded from the match_config table (single source of
   // truth shared with the server). Seeded with the defaults as a fallback.
-  matchDurations: { 2: 300, 5: 420, 10: 600 },
+  matchDurations: { 2: 300, 5: 420 },
   presenceChannel: null,
 };
 
@@ -645,9 +646,11 @@ async function fetchVerifiedKills(matchId) {
 const game = createArenaGame({
   mount: els.arenaMount,
   onLocalState: (snapshot) => {
+    if (gameServerUrl() && state.match?.mode === "pvp") return;
     state.channel?.send({ type: "broadcast", event: "state", payload: { userId: state.user?.id, snapshot } });
   },
   onAttack: (attackEvent) => {
+    if (gameServerUrl() && state.match?.mode === "pvp") return;
     state.channel?.send({ type: "broadcast", event: "attack", payload: attackEvent });
     // Shadow ledger: accumulate damage we dealt to a networked opponent.
     // Grenades are excluded here — their real damage (blast falloff, splash on
@@ -1486,7 +1489,7 @@ async function awaitSettlement(matchId, timeoutMs = 24000) {
   return null;
 }
 
-// The actual participants of a match (bounded by max_players ≤ 10). This is the
+// The actual participants of a match (bounded by max_players ≤ 5). This is the
 // authoritative roster used to build the game-over standings — NOT the local
 // game state, which can accumulate ghost/duplicate opponents.
 async function fetchMatchPlayers(matchId) {
@@ -1747,11 +1750,11 @@ async function fetchLobbyCounts() {
   // Aggregate seat counts come from the SECURITY DEFINER RPC pvp_waiting_counts()
   // rather than a direct table scan: RLS restricts matches/match_players to
   // participants, so a non-member can no longer enumerate every waiting lobby.
-  // The RPC returns counts only ({ "2": n, "5": n, "10": n }), never rows.
+  // The RPC returns counts only ({ "2": n, "5": n }), never rows.
   const { data, error } = await supabase.rpc("pvp_waiting_counts");
   if (error) return;
   const counts = data || {};
-  [2, 5, 10].forEach((sz) => {
+  [2, 5].forEach((sz) => {
     const el = document.getElementById("pvpWaiting" + sz);
     if (!el) return;
     const n = Number(counts[sz] ?? counts[String(sz)] ?? 0);
@@ -1781,7 +1784,7 @@ async function findMyOpenSeat() {
 
 async function joinPvp(maxPlayers) {
   if (!state.user) { signIn(); return; }
-  const size = [2, 5, 10].includes(maxPlayers) ? maxPlayers : 2;
+  const size = [2, 5].includes(maxPlayers) ? maxPlayers : 2;
   // Block banned wallets before any on-chain deposit so they never pay to be
   // rejected. The server re-checks at admission (this is just UX).
   try {
@@ -1832,6 +1835,22 @@ async function joinPvp(maxPlayers) {
       // authoritative check instead of wrongly blocking a legitimate join.
       try {
         const { data: capacity } = await supabase.rpc("pvp_capacity");
+        const roomsOpen = size === 5 ? Number(capacity?.rooms_5) : Number(capacity?.rooms_2);
+        const roomsCap = Number(capacity?.rooms_per_mode) || 20;
+        if (capacity && Number.isFinite(roomsOpen) && roomsOpen >= roomsCap) {
+          let waitingSeats = 0;
+          try {
+            const { data: counts } = await supabase.rpc("pvp_waiting_counts");
+            waitingSeats = Number(counts?.[size] ?? counts?.[String(size)] ?? 0);
+          } catch (_) {}
+          if (waitingSeats <= 0) {
+            const msg = `All ${roomsCap} ${size}-player rooms are full. Try again in a few minutes.`;
+            setStatus(msg);
+            const retry = await retryDialog("Rooms are full", msg);
+            if (retry) { joinPvp(size); }
+            return;
+          }
+        }
         if (capacity && capacity.active >= capacity.cap) {
           const msg = `Servers are full (${capacity.active}/${capacity.cap} players online). Try again in a few minutes.`;
           setStatus(msg);
@@ -2215,9 +2234,11 @@ async function enterArena(matchId, iRoomFiller = false) {
   const fromParticipant = (id) => !!id && id !== state.user.id && state.remoteIds.has(id);
   state.channel
     .on("broadcast", { event: "state" }, ({ payload }) => {
+      if (gameServerUrl()) return;
       if (fromParticipant(payload?.userId)) game.receivePlayerState(payload.userId, payload.snapshot);
     })
     .on("broadcast", { event: "attack" }, ({ payload }) => {
+      if (gameServerUrl()) return;
       if (fromParticipant(payload?.fromId)) game.receiveAttack(payload);
     })
     .on("broadcast", { event: "start" }, ({ payload }) => beginMatch(false, payload?.startAt))
@@ -2341,7 +2362,7 @@ function renderLobbyPlayers(players, max) {
   }
 }
 
-// Per-size match length: 2p → 5min, 5p → 10min, 10p → 15min.
+// Per-size match length: 2p → 5min, 5p → 7min.
 // Match length for a lobby size, from match_config (single source of truth,
 // shared with the server's settlement deadline). When the timer hits 0 the
 // client reports in and the server settles from the ledger at once.
@@ -2395,6 +2416,42 @@ function stopPingLoop() {
   game.setPing(null);
 }
 
+let roomClient = null;
+let roomIntentTimer = null;
+
+function disconnectAuthoritativeRoom() {
+  if (roomIntentTimer) { clearInterval(roomIntentTimer); roomIntentTimer = null; }
+  try { roomClient?.close(); } catch (_) {}
+  roomClient = null;
+}
+
+function connectAuthoritativeRoom() {
+  disconnectAuthoritativeRoom();
+  const url = gameServerUrl();
+  if (!url || state.match?.mode !== "pvp" || !state.match?.id) {
+    game.setAuthoritative(false);
+    return;
+  }
+  game.setAuthoritative(true);
+  roomClient = createRoomClient({
+    url,
+    matchId: state.match.id,
+    getToken: async () => {
+      const { data } = await supabase.auth.getSession();
+      return data?.session?.access_token || "";
+    },
+    onSnapshot: (snap) => game.applyAuthoritativeSnapshot(snap, state.user?.id),
+    onEvent: (ev) => game.applyAuthoritativeEvent(ev),
+    onMatchResult: (msg) => {
+      const won = msg?.winnerId === state.user?.id;
+      reportResult(won ? "win" : "loss", { standings: game.standings() }).catch((e) => console.error(e));
+    },
+  });
+  roomIntentTimer = setInterval(() => {
+    try { roomClient?.setIntent(game.collectLocalIntent()); } catch (_) {}
+  }, 50);
+}
+
 async function beginMatch(skipCountdown = false, startAt = null) {
   if (state.started) return;
   state.started = true;
@@ -2421,6 +2478,7 @@ async function beginMatch(skipCountdown = false, startAt = null) {
   game.generateMap(state.match?.id || "pvp");  // seed by match id so all clients match
   game.resetForMatch(state.match?.id, state.seat);
   ledger.reset();
+  connectAuthoritativeRoom();
   // Never let anti-cheat / heartbeat setup abort the match start (which would
   // leave the player uncontrollable).
   if (state.match?.mode === "pvp") {
@@ -2565,26 +2623,29 @@ async function reportResult(resultHint, { standings = [], finalHp = null } = {})
   const matchKills = ledger.kills.size;
   const matchTimeMs = ledger.startMs ? Date.now() - ledger.startMs : 0;
 
-  // Flush our offense ledger, then report "done". final_hp no longer decides
-  // the winner, but settlement now CORROBORATES it against the ledger-derived
-  // HP: a loser whose self-report sits far above the damage others claim to
-  // have dealt them marks the match disputed (fabricated-offense guard).
-  // finalHp overrides the local value when the caller has already reconciled
-  // with the ledger (e.g. conceding a verified death as 0).
-  await flushLedger(matchId);
-  if (_kicked) return; // flushLedger removed us for a server-flagged manipulation
-  try {
-    const { error } = await supabase.rpc("finish_match", {
-      p_match_id: matchId,
-      p_final_hp: finalHp ?? game.currentHp(),
-    });
-    if (error) {
-      if (isIntegrityError(error)) return kickForManipulation("Removed: invalid actions detected.");
-      console.error("finish_match error:", error);
+  const authoritative = !!gameServerUrl();
+  if (!authoritative) {
+    // Flush our offense ledger, then report "done". final_hp no longer decides
+    // the winner, but settlement now CORROBORATES it against the ledger-derived
+    // HP: a loser whose self-report sits far above the damage others claim to
+    // have dealt them marks the match disputed (fabricated-offense guard).
+    // finalHp overrides the local value when the caller has already reconciled
+    // with the ledger (e.g. conceding a verified death as 0).
+    await flushLedger(matchId);
+    if (_kicked) return; // flushLedger removed us for a server-flagged manipulation
+    try {
+      const { error } = await supabase.rpc("finish_match", {
+        p_match_id: matchId,
+        p_final_hp: finalHp ?? game.currentHp(),
+      });
+      if (error) {
+        if (isIntegrityError(error)) return kickForManipulation("Removed: invalid actions detected.");
+        console.error("finish_match error:", error);
+      }
+    } catch (e) {
+      if (isIntegrityError(e)) return kickForManipulation("Removed: invalid actions detected.");
+      console.error("finish_match error:", e);
     }
-  } catch (e) {
-    if (isIntegrityError(e)) return kickForManipulation("Removed: invalid actions detected.");
-    console.error("finish_match error:", e);
   }
 
   // If we believe we won, nudge everyone else to report so the server can settle
@@ -2713,6 +2774,8 @@ async function teardownMatch(keepMatch = false) {
   // owned by savePendingDeposit() — cleared exactly when a join succeeds. A
   // teardown (e.g. leaving a demo match) must not wipe the in-memory copy of a
   // still-unused deposit, or the next PvP join would charge the player again.
+  disconnectAuthoritativeRoom();
+  game.setAuthoritative(false);
   if (state.channel) {
     await supabase.removeChannel(state.channel);
     state.channel = null;
