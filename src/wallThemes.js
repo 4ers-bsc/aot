@@ -1,130 +1,69 @@
-// The arena wall style: near-black brick masonry laced with glowing white
-// neon grout — a black-and-white brick face. drawFace() paints the
-// 256×128 curtain-face canvas (tiled horizontally along each wall run, so it
-// must tile seamlessly left-to-right); the hex ints tint the rampart's shared
-// materials in game.js (stone shafts, gold trim, tower lanterns, corner
-// crystals).
+// Weathered concrete prison-yard walls for THE GULAG arena.
+// drawFace() paints a 256×128 inner-wall canvas (tiled along each run).
+// Hex ints tint the shared rampart materials in game.js.
 
-function roundRectPath(g, x, y, w, h, r) {
-  if (g.roundRect) { g.beginPath(); g.roundRect(x, y, w, h, r); return; }
-  r = Math.min(r, w / 2, h / 2);
-  g.beginPath();
-  g.moveTo(x + r, y);
-  g.arcTo(x + w, y, x + w, y + h, r);
-  g.arcTo(x + w, y + h, x, y + h, r);
-  g.arcTo(x, y + h, x, y, r);
-  g.arcTo(x, y, x + w, y, r);
-  g.closePath();
-}
-
-// Running-bond (offset-course) brick pattern. Bricks are near-black stone; the
-// mortar between them is a bright gold that glows like neon tubing. Draws
-// bricks first, then strokes the glowing grout on top so the bloom bleeds onto
-// the brick edges (the key to the neon look). The horizontal offset is exactly
-// half a brick and the run width is a whole number of bricks, so the face tiles
-// seamlessly left-to-right.
-function neonBricks(g, W, H, { rows, cols, gap, tones }) {
-  // 1) Black base — becomes the dark mortar channels behind the gold.
-  g.fillStyle = "#040405";
-  g.fillRect(0, 0, W, H);
-
-  const bw = W / cols, bh = H / rows;
-
-  // 2) The black bricks, inset by the grout gap and softly shaded top-to-bottom
-  //    with a few deterministic hairline cracks so the stone reads as textured.
-  for (let r = 0; r < rows; r++) {
-    const off = r % 2 ? -bw / 2 : 0;
-    const y = r * bh + gap / 2;
-    for (let c = -1; c <= cols; c++) {
-      const x = c * bw + off + gap / 2;
-      const bwid = bw - gap, bhei = bh - gap;
-      const hash = Math.abs((r * 31 + c * 17 + 7) * 2654435761);
-      const t = tones[hash % tones.length];
-
-      const grd = g.createLinearGradient(x, y, x, y + bhei);
-      grd.addColorStop(0, t);
-      grd.addColorStop(1, "#050506");
-      g.fillStyle = grd;
-      roundRectPath(g, x, y, bwid, bhei, 3);
-      g.fill();
-
-      // A couple of faint cracks, seeded from the brick's grid cell.
-      g.strokeStyle = "rgba(0,0,0,0.55)";
-      g.lineWidth = 1;
-      const cracks = hash % 3;
-      for (let k = 0; k < cracks; k++) {
-        const sx = x + ((hash >> (k * 3 + 2)) % 100) / 100 * bwid;
-        const sy = y + ((hash >> (k * 4 + 1)) % 100) / 100 * bhei;
-        g.beginPath();
-        g.moveTo(sx, sy);
-        g.lineTo(sx + (((hash >> k) % 2) ? 1 : -1) * bwid * 0.25, sy + bhei * 0.22);
-        g.stroke();
-      }
-    }
-  }
-
-  // 3) The glowing gold grout, drawn last so its bloom spills onto the brick
-  //    edges. A wide soft pass lays the neon halo, then a bright thin core runs
-  //    down the middle of every seam.
-  const hSeam = (pass) => {
-    for (let r = 0; r <= rows; r++) {
-      const yy = r * bh;
-      g.beginPath();
-      g.moveTo(0, yy);
-      g.lineTo(W, yy);
-      g.stroke();
-    }
-  };
-  const vSeams = () => {
-    for (let r = 0; r < rows; r++) {
-      const off = r % 2 ? -bw / 2 : 0;
-      const y0 = r * bh, y1 = (r + 1) * bh;
-      for (let c = -1; c <= cols; c++) {
-        const x = c * bw + off;
-        g.beginPath();
-        g.moveTo(x, y0);
-        g.lineTo(x, y1);
-        g.stroke();
-      }
-    }
-  };
-
-  g.save();
-  g.lineCap = "round";
-
-  // Soft outer halo.
-  g.shadowColor = "rgba(235,240,250,0.95)";
-  g.shadowBlur = 11;
-  g.strokeStyle = "rgba(220,226,238,0.85)";
-  g.lineWidth = gap;
-  hSeam(); vSeams();
-
-  // Brighter mid glow.
-  g.shadowBlur = 6;
-  g.strokeStyle = "#e9edf5";
-  g.lineWidth = gap * 0.6;
-  hSeam(); vSeams();
-
-  // Hot white core.
-  g.shadowBlur = 3;
-  g.strokeStyle = "#ffffff";
-  g.lineWidth = 1.6;
-  hSeam(); vSeams();
-
-  g.restore();
+function hash2(x, y) {
+  const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
+  return n - Math.floor(n);
 }
 
 export const WALL_THEME = {
-  id: "neon-vault", name: "Neon Vault",
-  stone: 0x0d0d10, stoneEmissive: 0x050506, stone2: 0x151519,
-  trim: 0xffc21a, trimEmissive: 0x6a4300,
-  glow: 0xffd23a, glowEmissive: 0xffb400,
-  crystal: 0xffc84a, crystalEmissive: 0xd2920a,
+  id: "prison-concrete", name: "Prison Concrete",
+  stone: 0x3a3d42, stoneEmissive: 0x0a0b0d, stone2: 0x2a2d32,
+  trim: 0xc9a227, trimEmissive: 0x5a3d08,
+  glow: 0xffc14a, glowEmissive: 0xff9a18,
+  crystal: 0xff4a3a, crystalEmissive: 0xaa1208,
   drawFace(g, W, H) {
-    // Near-black bricks in a running bond, every seam a glowing white neon line.
-    neonBricks(g, W, H, {
-      rows: 4, cols: 4, gap: 6,
-      tones: ["#0e0e12", "#111116", "#0b0b0e", "#141419"],
-    });
+    const img = g.createImageData(W, H);
+    const d = img.data;
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const n = hash2(x * 0.17, y * 0.21);
+        const n2 = hash2(x * 0.71 + 9, y * 0.63);
+        const streak = hash2(Math.floor(x / 7), y * 0.04);
+        let v = 78 + n * 28 + n2 * 14 - streak * 10;
+        // Horizontal formwork seams.
+        if (y % 32 < 2) v -= 18;
+        // Vertical pour joints.
+        if (x % 64 < 2) v -= 14;
+        // Weather stains dripping down.
+        if (hash2(Math.floor(x / 5), 3) > 0.72) v -= (y / H) * 16;
+        const i = (y * W + x) * 4;
+        d[i] = v + 4;
+        d[i + 1] = v + 2;
+        d[i + 2] = v;
+        d[i + 3] = 255;
+      }
+    }
+    g.putImageData(img, 0, 0);
+
+    // Hairline cracks.
+    g.strokeStyle = "rgba(18,18,20,0.45)";
+    g.lineWidth = 1;
+    for (let k = 0; k < 9; k++) {
+      let px = hash2(k, 1) * W, py = hash2(k, 2) * H;
+      g.beginPath();
+      g.moveTo(px, py);
+      for (let s = 0; s < 5; s++) {
+        px += (hash2(k, s + 3) - 0.5) * 36;
+        py += hash2(k, s + 8) * 18;
+        g.lineTo(px, py);
+      }
+      g.stroke();
+    }
+
+    // Inner bevel / coping highlight along the top edge.
+    const top = g.createLinearGradient(0, 0, 0, 18);
+    top.addColorStop(0, "rgba(210,214,220,0.28)");
+    top.addColorStop(1, "rgba(210,214,220,0)");
+    g.fillStyle = top;
+    g.fillRect(0, 0, W, 18);
+
+    // Dark recess along the base where snow meets concrete.
+    const bot = g.createLinearGradient(0, H - 22, 0, H);
+    bot.addColorStop(0, "rgba(0,0,0,0)");
+    bot.addColorStop(1, "rgba(0,0,0,0.38)");
+    g.fillStyle = bot;
+    g.fillRect(0, H - 22, W, 22);
   },
 };

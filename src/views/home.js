@@ -24,7 +24,7 @@ export const html = `
         </div>
         <div class="hero-stat-divider"></div>
         <div class="hero-stat">
-          <div class="hero-stat-value">2·5</div>
+          <div class="hero-stat-value">2-5</div>
           <div class="hero-stat-label">Player Matches</div>
         </div>
       </div>
@@ -50,19 +50,19 @@ export const html = `
       <div class="info-tile-desc">No pay to win.<br>Just you and your aim.</div>
     </div>
     <div class="info-tile">
-      <svg class="info-tile-icon" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+      <svg class="info-tile-icon" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
       <div class="info-tile-label">FAST MATCHES</div>
       <div class="info-tile-desc">Jump in.<br>Fight. Win.</div>
     </div>
     <div class="info-tile">
-      <svg class="info-tile-icon" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M14.5 2l7 7-10 10.5L4 12z"/><path d="M2 22l4-4"/></svg>
+      <svg class="info-tile-icon" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
       <div class="info-tile-label">SAME KIT</div>
       <div class="info-tile-desc">Same weapons.<br>Same health.</div>
     </div>
     <div class="info-tile">
       <svg class="info-tile-icon" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2z"/></svg>
       <div class="info-tile-label">RANK UP</div>
-      <div class="info-tile-desc">Climb the leaderboard.<br>Prove yourself.</div>
+      <div class="info-tile-desc">Climb the leaderboard.<br>Earn your place.</div>
     </div>
     <div class="info-tile info-tile-multiplier">
       <div class="info-tile-multi">10,000 $GULAG</div>

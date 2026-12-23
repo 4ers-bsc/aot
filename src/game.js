@@ -1,8 +1,7 @@
 // 3D isometric voxel arena for THE GULAG.
 // Two visual views share one scene:
-//   - "lobby": monochrome, shown behind the app chrome before a match.
-//   - "game":  the attached reference look (light battlefield, green/red
-//              fighters) with its own HUD; all app chrome is hidden.
+//   - "lobby": snowy prison-yard backdrop behind the app chrome.
+//   - "game":  the same arena during a live match, with HUD; app chrome hidden.
 // The local player is simulated and emits state/attacks. Demo mode pits the
 // player against one AI raider. PvP mode supports up to ten network-driven
 // opponents in a free-for-all; the last fighter standing wins.
@@ -89,10 +88,10 @@ const TOUCH_INPUT = (() => {
 
 const THEMES = {
   game: {
-    bg: 0x08090c,
-    ground: ["#ffffff", "#ffffff", "#ffffff", "#f4f4f4", "#f4f4f4", "#e2e2e2", "#d9d9d9", "#d9d9d9", "#c4c4c4", "#a8a8a8", "#8f8f8f", "#6f6f6f"],
-    grid: [0x8a7030, 0xb89040], gridOpacity: 0.38,
-    border: 0xffc830,
+    bg: 0x05060a,
+    ground: ["#e8eef4", "#e2e8ee", "#dce3ea", "#f2f6fa", "#d4dce4", "#cfd6de"],
+    grid: [0x8a7030, 0xb89040], gridOpacity: 0.0,
+    border: 0x2a2e34,
     player: { skin: 0xd69a55, gi: 0x17181c, trim: 0xd9a821, pants: 0x101114, hair: 0x0b0b0d },
     enemy: { skin: 0xd0a884, gi: 0xa83a32, trim: 0x611c1c, pants: 0x2e1414, hair: 0x1a0e0e },
     bullet: 0xffe08a,
@@ -102,7 +101,7 @@ const THEMES = {
     mm: { grid: "rgba(110,120,128,0.16)", border: "rgba(58,106,58,0.8)", cam: "rgba(47,138,47,0.5)", enemy: "#d23b3b", player: "#2f8a2f" }
   },
 };
-// The landing/lobby arena shows the exact same white-ground look as a real
+// The landing/lobby arena shows the exact same snow-yard look as a real
 // match, so the home page previews precisely what a fight looks like.
 THEMES.lobby = THEMES.game;
 const RD_FOG = { Near: [18, 38], Medium: [30, 65], Far: [52, 100] };
@@ -145,6 +144,9 @@ export function createArenaGame(options) {
   // Soft (PCF) shadows are pricey; on constrained devices fall back to the
   // cheaper hard-edged PCF filter so the shadow pass stays affordable.
   renderer.shadowMap.type = LOW_QUALITY ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+  renderer.outputEncoding = THREE.sRGBEncoding;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.18;
   renderer.setClearColor(theme.bg, 1);
   renderer.domElement.classList.add("arena-canvas");
   mount.appendChild(renderer.domElement);
@@ -155,31 +157,38 @@ export function createArenaGame(options) {
 
   // -- Scene ----------------------------------------------------------------
   const scene = new THREE.Scene();
-  // Baked night-sky backdrop: a profound black field scattered with golden
-  // stars, so the arena reads as a fortress floating in the void. No skyline
-  // silhouettes — just the starfield. A fixed 2D background texture, so it
-  // never moves with the follow camera. Reused by applyTheme() instead of a
-  // flat clear colour.
+  // Night-sky backdrop: deep black void, cool stars, drifting snow specks,
+  // and a faint dark-red atmosphere hugging the frame edges.
   const skyTex = (() => {
     const c = document.createElement("canvas");
     c.width = 1024; c.height = 512;
     const x = c.getContext("2d");
     const g = x.createLinearGradient(0, 0, 0, 512);
-    g.addColorStop(0.0, "#000000"); g.addColorStop(0.6, "#050403"); g.addColorStop(1.0, "#0a0805");
+    g.addColorStop(0.0, "#020308"); g.addColorStop(0.55, "#05060c"); g.addColorStop(1.0, "#0a0708");
     x.fillStyle = g; x.fillRect(0, 0, 1024, 512);
-    // Golden stars, spread across the whole field with a few brighter ones
-    // wearing a soft gold halo.
-    for (let i = 0; i < 320; i++) {
+    const edge = x.createRadialGradient(512, 256, 80, 512, 256, 560);
+    edge.addColorStop(0, "rgba(0,0,0,0)");
+    edge.addColorStop(0.72, "rgba(40,6,10,0.08)");
+    edge.addColorStop(1, "rgba(90,10,16,0.38)");
+    x.fillStyle = edge; x.fillRect(0, 0, 1024, 512);
+    for (let i = 0; i < 420; i++) {
       const px = Math.random() * 1024, py = Math.random() * 512;
-      const bright = Math.random() < 0.12;
-      const s = bright ? 2.4 : 1.2;
+      const bright = Math.random() < 0.1;
+      const s = bright ? 2.1 : 1.05;
       if (bright) {
-        const halo = x.createRadialGradient(px, py, 0, px, py, 6);
-        halo.addColorStop(0, "rgba(255,205,80,0.5)"); halo.addColorStop(1, "rgba(255,205,80,0)");
-        x.fillStyle = halo; x.fillRect(px - 6, py - 6, 12, 12);
+        const halo = x.createRadialGradient(px, py, 0, px, py, 5);
+        halo.addColorStop(0, "rgba(210,220,255,0.45)"); halo.addColorStop(1, "rgba(210,220,255,0)");
+        x.fillStyle = halo; x.fillRect(px - 5, py - 5, 10, 10);
       }
-      x.fillStyle = `rgba(255,${(190 + Math.random() * 50) | 0},${(70 + Math.random() * 60) | 0},${(0.35 + Math.random() * 0.6).toFixed(2)})`;
+      const cool = Math.random() < 0.7;
+      x.fillStyle = cool
+        ? `rgba(${(190 + Math.random() * 50) | 0},${(200 + Math.random() * 40) | 0},255,${(0.35 + Math.random() * 0.6).toFixed(2)})`
+        : `rgba(255,${(210 + Math.random() * 30) | 0},${(170 + Math.random() * 40) | 0},${(0.3 + Math.random() * 0.5).toFixed(2)})`;
       x.fillRect(px, py, s, s);
+    }
+    for (let i = 0; i < 180; i++) {
+      x.fillStyle = `rgba(230,236,245,${(0.12 + Math.random() * 0.28).toFixed(2)})`;
+      x.fillRect(Math.random() * 1024, Math.random() * 512, 1.2, 1.2);
     }
     return new THREE.CanvasTexture(c);
   })();
@@ -215,39 +224,131 @@ export function createArenaGame(options) {
   const camCenter = new THREE.Vector3(0, 0, 0);
   let following = true;
 
-  scene.add(new THREE.AmbientLight(0xffffff, 0.85));
-  const sun = new THREE.DirectionalLight(0xffffff, 0.65);
+  scene.add(new THREE.HemisphereLight(0x9aafd0, 0x221816, 0.48));
+  scene.add(new THREE.AmbientLight(0x7a8496, 0.2));
+  const sun = new THREE.DirectionalLight(0xd0dcf2, 1.18);
   sun.castShadow = true;
   sun.shadow.mapSize.set(SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
   sun.shadow.camera.near = 1;
-  sun.shadow.camera.far = 120;
-  sun.shadow.camera.left = -18; sun.shadow.camera.right = 18;
-  sun.shadow.camera.top = 18; sun.shadow.camera.bottom = -18;
-  sun.shadow.bias = -0.0004;
+  sun.shadow.camera.far = 240;
+  sun.shadow.camera.left = -72; sun.shadow.camera.right = 72;
+  sun.shadow.camera.top = 72; sun.shadow.camera.bottom = -72;
+  sun.shadow.bias = -0.00035;
+  sun.shadow.normalBias = 0.035;
   scene.add(sun, sun.target);
 
   // -- Ground ---------------------------------------------------------------
-  function makeGroundTex(palette) {
-    const px = 96;
-    const c = document.createElement("canvas");
-    c.width = c.height = px;
-    const ctx = c.getContext("2d");
+  function makeGroundMaps() {
+    const px = LOW_QUALITY ? 512 : 1024;
+    const albedo = document.createElement("canvas");
+    const bump = document.createElement("canvas");
+    const rough = document.createElement("canvas");
+    albedo.width = albedo.height = bump.width = bump.height = rough.width = rough.height = px;
+    const ax = albedo.getContext("2d");
+    const bx = bump.getContext("2d");
+    const rx = rough.getContext("2d");
+    const aImg = ax.createImageData(px, px);
+    const bImg = bx.createImageData(px, px);
+    const rImg = rx.createImageData(px, px);
+    const hash = (x, y) => {
+      const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
+      return n - Math.floor(n);
+    };
     for (let y = 0; y < px; y++) {
       for (let x = 0; x < px; x++) {
-        ctx.fillStyle = palette[(Math.random() * palette.length) | 0];
-        ctx.fillRect(x, y, 1, 1);
+        const n = hash(x * 0.09, y * 0.09);
+        const n2 = hash(x * 0.31 + 4, y * 0.27);
+        const n3 = hash(x * 0.8, y * 0.8);
+        const drift = 0.55 + 0.45 * Math.sin(x * 0.018) * Math.cos(y * 0.015);
+        let v = 198 + n * 28 + n2 * 16 + n3 * 8;
+        v *= 0.92 + drift * 0.08;
+        const i = (y * px + x) * 4;
+        aImg.data[i] = Math.min(255, v + 6);
+        aImg.data[i + 1] = Math.min(255, v + 8);
+        aImg.data[i + 2] = Math.min(255, v + 12);
+        aImg.data[i + 3] = 255;
+        const bv = 110 + n * 70 + n3 * 40;
+        bImg.data[i] = bImg.data[i + 1] = bImg.data[i + 2] = bv;
+        bImg.data[i + 3] = 255;
+        const rv = 210 + n2 * 30;
+        rImg.data[i] = rImg.data[i + 1] = rImg.data[i + 2] = rv;
+        rImg.data[i + 3] = 255;
       }
     }
-    const tex = new THREE.CanvasTexture(c);
-    tex.magFilter = THREE.NearestFilter;
-    tex.minFilter = THREE.NearestFilter;
-    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(MAP_WORLD / 24, MAP_WORLD / 24);
-    return tex;
+    ax.putImageData(aImg, 0, 0);
+    bx.putImageData(bImg, 0, 0);
+    rx.putImageData(rImg, 0, 0);
+
+    // Dark grass tufts, twigs, and packed-snow scuffs.
+    for (let i = 0; i < 520; i++) {
+      const x = hash(i, 2) * px, y = hash(i, 5) * px;
+      ax.strokeStyle = `rgba(${28 + hash(i, 7) * 20},${36 + hash(i, 8) * 18},${22},${0.35 + hash(i, 9) * 0.4})`;
+      ax.lineWidth = 1;
+      ax.beginPath();
+      ax.moveTo(x, y);
+      ax.lineTo(x + (hash(i, 11) - 0.5) * 7, y - 3 - hash(i, 12) * 6);
+      ax.stroke();
+    }
+    for (let i = 0; i < 90; i++) {
+      const x = hash(i, 21) * px, y = hash(i, 22) * px;
+      ax.strokeStyle = "rgba(62,48,32,0.45)";
+      ax.lineWidth = 1.2;
+      ax.beginPath();
+      ax.moveTo(x, y);
+      ax.lineTo(x + 8 + hash(i, 23) * 10, y + (hash(i, 24) - 0.5) * 4);
+      ax.stroke();
+    }
+
+    // Warm amber pools under the inner-wall sconces.
+    const toPx = (w) => ((w + MAP_HALF) / MAP_WORLD) * px;
+    const pool = (wx, wz, rad, alpha) => {
+      const u = toPx(wx), v = toPx(wz), r = (rad / MAP_WORLD) * px;
+      const g = ax.createRadialGradient(u, v, 0, u, v, r);
+      g.addColorStop(0, `rgba(255,176,72,${alpha})`);
+      g.addColorStop(0.45, `rgba(255,140,40,${alpha * 0.38})`);
+      g.addColorStop(1, "rgba(255,140,40,0)");
+      ax.fillStyle = g;
+      ax.beginPath(); ax.arc(u, v, r, 0, Math.PI * 2); ax.fill();
+    };
+    for (let t = -MAP_HALF + 10; t <= MAP_HALF - 10; t += 16) {
+      pool(t, -MAP_HALF + 5.5, 11, 0.34);
+      pool(t, MAP_HALF - 5.5, 11, 0.34);
+      pool(-MAP_HALF + 5.5, t, 11, 0.34);
+      pool(MAP_HALF - 5.5, t, 11, 0.34);
+    }
+
+    const map = new THREE.CanvasTexture(albedo);
+    const bumpMap = new THREE.CanvasTexture(bump);
+    const roughnessMap = new THREE.CanvasTexture(rough);
+    [map, bumpMap, roughnessMap].forEach((t) => {
+      t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+      t.anisotropy = LOW_QUALITY ? 1 : 4;
+    });
+    map.encoding = THREE.sRGBEncoding;
+    return { map, bumpMap, roughnessMap };
+  }
+  const groundMaps = makeGroundMaps();
+  const groundGeo = new THREE.PlaneGeometry(MAP_WORLD, MAP_WORLD, LOW_QUALITY ? 32 : 64, LOW_QUALITY ? 32 : 64);
+  {
+    const pos = groundGeo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), y = pos.getY(i);
+      const h = Math.sin(x * 0.37) * Math.cos(y * 0.29) * 0.045
+        + Math.sin(x * 1.1 + y * 0.7) * 0.02;
+      pos.setZ(i, h);
+    }
+    groundGeo.computeVertexNormals();
   }
   const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(MAP_WORLD, MAP_WORLD),
-    new THREE.MeshStandardMaterial({ map: makeGroundTex(theme.ground), roughness: 1, metalness: 0 })
+    groundGeo,
+    new THREE.MeshStandardMaterial({
+      map: groundMaps.map,
+      bumpMap: groundMaps.bumpMap,
+      bumpScale: 0.085,
+      roughnessMap: groundMaps.roughnessMap,
+      roughness: 0.92,
+      metalness: 0.02,
+    })
   );
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
@@ -260,6 +361,7 @@ export function createArenaGame(options) {
     grid.material.transparent = true;
     grid.material.opacity = theme.gridOpacity;
     grid.position.y = 0.012;
+    grid.visible = theme.gridOpacity > 0.01;
     scene.add(grid);
   }
   buildGrid();
@@ -270,7 +372,7 @@ export function createArenaGame(options) {
       new THREE.Vector3(MAP_HALF, 0.02, MAP_HALF), new THREE.Vector3(-MAP_HALF, 0.02, MAP_HALF),
       new THREE.Vector3(-MAP_HALF, 0.02, -MAP_HALF)
     ]),
-    new THREE.LineBasicMaterial({ color: theme.border })
+    new THREE.LineBasicMaterial({ color: theme.border, transparent: true, opacity: 0.35 })
   );
   scene.add(border);
 
@@ -316,7 +418,7 @@ export function createArenaGame(options) {
     const addObj = (obj) => { scene.add(obj); wallObjects.push(obj); return obj; };
 
     // Near-black underside slab behind each wall (matches the fortress rampart).
-    const sideMat = new THREE.MeshStandardMaterial({ color: 0x0b0b0e, roughness: 0.92, metalness: 0.12 });
+    const sideMat = new THREE.MeshStandardMaterial({ color: 0x14161a, roughness: 0.94, metalness: 0.08 });
     [
       { x: 0,         z: -MAP_HALF, ry: 0 },
       { x: 0,         z:  MAP_HALF, ry: Math.PI },
@@ -332,7 +434,7 @@ export function createArenaGame(options) {
     // Bottom cap
     const btm = new THREE.Mesh(
       new THREE.PlaneGeometry(MAP_WORLD, MAP_WORLD),
-      new THREE.MeshStandardMaterial({ color: 0x030302, roughness: 1 })
+      new THREE.MeshStandardMaterial({ color: 0x050508, roughness: 1 })
     );
     btm.rotation.x = Math.PI / 2;
     btm.position.y = -DEPTH;
@@ -343,7 +445,7 @@ export function createArenaGame(options) {
       new THREE.Vector3(-MAP_HALF, -0.02, -MAP_HALF), new THREE.Vector3(MAP_HALF, -0.02, -MAP_HALF),
       new THREE.Vector3( MAP_HALF, -0.02,  MAP_HALF), new THREE.Vector3(-MAP_HALF, -0.02,  MAP_HALF),
       new THREE.Vector3(-MAP_HALF, -0.02, -MAP_HALF),
-    ]), new THREE.LineBasicMaterial({ color: 0xffc21a, transparent: true, opacity: 0.3 })));
+    ]), new THREE.LineBasicMaterial({ color: 0x6a1a1e, transparent: true, opacity: 0.45 })));
 
     // The near (camera-facing) underside edges keep the same plain near-black
     // slab as the far sides — the arena reads as a solid platform floating in
@@ -362,7 +464,7 @@ export function createArenaGame(options) {
   const edgeLamps = []; // { sprite, glow, phase } — flickered in animate()
   {
     const ledgeMat = new THREE.MeshStandardMaterial({
-      color: 0x0c0c0e, roughness: 0.16, metalness: 0.72, // black polished stone
+      color: 0x3c4046, roughness: 0.86, metalness: 0.08, // weathered concrete coping
     });
     const ledgeCY = LEDGE_TOP - LEDGE_H / 2;
     const L_OUT = MAP_HALF + LEDGE_W;
@@ -385,7 +487,7 @@ export function createArenaGame(options) {
         new THREE.Vector3( L_OUT, LEDGE_TOP + 0.02,  L_OUT), new THREE.Vector3(-L_OUT, LEDGE_TOP + 0.02,  L_OUT),
         new THREE.Vector3(-L_OUT, LEDGE_TOP + 0.02, -L_OUT),
       ]),
-      new THREE.LineBasicMaterial({ color: 0xffaa00, transparent: true, opacity: 0.45 })
+      new THREE.LineBasicMaterial({ color: 0x8a9098, transparent: true, opacity: 0.28 })
     ));
 
     // The flickering flame lamps that used to line this ledge now ride the top
@@ -393,128 +495,188 @@ export function createArenaGame(options) {
     // they can be dropped into the merlon gaps at the correct wall height.
   }
 
-  // -- Arena rampart: the "GULAG" fortress -------------------------------
-  // A tall barbed-wire security fence rings the arena edge (dark-steel posts
-  // strung with crossed-barb strands, canted inward on top arms), anchored at
-  // its corners by black-brick-and-gold beacon towers with glowing gold
-  // lanterns (palette from WALL_THEME), giant billboard signs (GULAG /
-  // ONLY ONE WALKS OUT / SOLANA) and gold crystal clusters.
-  // Flame lamps ride the top of the fence. Built once and parented to the
-  // scene, so it stays anchored to the map rim in both the lobby backdrop and a
-  // live match, and is released with everything else by disposeObject3D(scene)
-  // on destroy(). The fence sits on the play boundary (±MAP_HALF): it never
-  // overlaps the floor, so fighters, projectiles and the solid-prop set are
-  // untouched.
+  // -- Arena rampart: snowy prison yard ---------------------------------
+  // Weathered concrete retaining walls, chain-link + barbed wire, red warning
+  // beacons, amber wall sconces, a left-corner watchtower, and gold-framed
+  // billboards. Cosmetic only — sits on/outside ±MAP_HALF so collision is
+  // untouched. Built once and released with the scene on destroy().
   {
     const rampart = new THREE.Group();
 
-    // ---- Black brick with gold accents (palette from WALL_THEME) ------------
-    const darkMat  = new THREE.MeshStandardMaterial({ color: WALL_THEME.stone, emissive: WALL_THEME.stoneEmissive, emissiveIntensity: 0.5, roughness: 0.5, metalness: 0.4 });
-    const darkMat2 = new THREE.MeshStandardMaterial({ color: WALL_THEME.stone2, roughness: 0.55, metalness: 0.35 });
-    const goldMat  = new THREE.MeshStandardMaterial({ color: WALL_THEME.trim, emissive: WALL_THEME.trimEmissive, emissiveIntensity: 0.55, roughness: 0.32, metalness: 0.85 });
-    const goldGlowMat = new THREE.MeshStandardMaterial({ color: WALL_THEME.glow, emissive: WALL_THEME.glowEmissive, emissiveIntensity: 1.6, roughness: 0.3, metalness: 0.5 });
-    const signMat = (tex) => new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55, metalness: 0.2, emissive: 0x141416, emissiveIntensity: 0.35 });
+    const concreteMat = new THREE.MeshStandardMaterial({
+      color: WALL_THEME.stone, roughness: 0.9, metalness: 0.06,
+    });
+    const concreteDark = new THREE.MeshStandardMaterial({
+      color: WALL_THEME.stone2, roughness: 0.92, metalness: 0.08,
+    });
+    const metalMat = new THREE.MeshStandardMaterial({
+      color: 0x2a2e34, roughness: 0.42, metalness: 0.78,
+    });
+    const goldMat = new THREE.MeshStandardMaterial({
+      color: WALL_THEME.trim, emissive: WALL_THEME.trimEmissive, emissiveIntensity: 0.7,
+      roughness: 0.32, metalness: 0.82,
+    });
+    const goldGlowMat = new THREE.MeshStandardMaterial({
+      color: WALL_THEME.glow, emissive: WALL_THEME.glowEmissive, emissiveIntensity: 1.8,
+      roughness: 0.28, metalness: 0.45,
+    });
+    const beaconMat = new THREE.MeshStandardMaterial({
+      color: 0xff2a22, emissive: 0xff1a12, emissiveIntensity: 2.2, roughness: 0.35, metalness: 0.2,
+    });
+    const sconceMat = new THREE.MeshStandardMaterial({
+      color: 0xffc56a, emissive: 0xff9a28, emissiveIntensity: 1.7, roughness: 0.4, metalness: 0.3,
+    });
 
-    // Dimensions. WMID is the wall centreline; its inner face sits flush with
-    // the arena edge (±MAP_HALF). WALL_T/WALL_H/WALL_MID come from up top.
     const WMID = WALL_MID;
-    const T_W = 5.4;       // corner beacon-tower footprint
+    const mesh = (geo, mat) => {
+      const m = new THREE.Mesh(geo, mat);
+      m.castShadow = true; m.receiveShadow = true;
+      return m;
+    };
+    const slab = (w, h, d, mat, x, y, z) => {
+      const m = mesh(new THREE.BoxGeometry(w, h, d), mat);
+      m.position.set(x, y, z); rampart.add(m); return m;
+    };
 
-    // Soft radial glow sprite (gold beacons, hologram).
     const glowSpriteTex = (rgb) => {
       const c = document.createElement("canvas"); c.width = c.height = 64;
       const g = c.getContext("2d");
       const rad = g.createRadialGradient(32, 32, 1, 32, 32, 32);
-      rad.addColorStop(0, `rgba(${rgb},0.95)`); rad.addColorStop(0.4, `rgba(${rgb},0.4)`); rad.addColorStop(1, `rgba(${rgb},0)`);
+      rad.addColorStop(0, `rgba(${rgb},0.95)`);
+      rad.addColorStop(0.4, `rgba(${rgb},0.4)`);
+      rad.addColorStop(1, `rgba(${rgb},0)`);
       g.fillStyle = rad; g.fillRect(0, 0, 64, 64);
       return new THREE.CanvasTexture(c);
     };
     const goldGlowTex = glowSpriteTex("255,190,70");
+    const redGlowTex = glowSpriteTex("255,48,36");
+    const amberGlowTex = glowSpriteTex("255,168,64");
 
-    // Gold "GULAG" crest and the gold GULAG hologram face.
-    const crestTex = (() => {
-      const c = document.createElement("canvas"); c.width = c.height = 128;
-      const g = c.getContext("2d");
-      const grd = g.createLinearGradient(0, 0, 0, 128);
-      grd.addColorStop(0, "#ffd657"); grd.addColorStop(1, "#c8940a");
-      g.fillStyle = grd; g.fillRect(0, 0, 128, 128);
-      g.strokeStyle = "#3a2600"; g.lineWidth = 8; g.strokeRect(9, 9, 110, 110);
-      g.fillStyle = "#0a0c16"; g.font = "bold 30px Arial"; g.textAlign = "center"; g.textBaseline = "middle";
-      g.fillText("GULAG", 64, 66);
-      return new THREE.CanvasTexture(c);
-    })();
-    const plaqueMat = signMat(crestTex);
-
-    const mesh = (geo, mat) => { const m = new THREE.Mesh(geo, mat); m.castShadow = true; m.receiveShadow = true; return m; };
-    const slab = (w, h, d, mat, x, y, z) => { const m = mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y, z); rampart.add(m); return m; };
-
-    // -- Black-and-gold brick curtain wall the barbed wire is mounted on -------
-    //    A solid masonry base rings all four sides at the arena rim; the steel
-    //    posts and barbed strands rise from its top so the fence reads as
-    //    barbed wire atop a proper wall. Painted with the shared WALL_THEME
-    //    brick face (near-black courses laced with glowing white grout). Cosmetic
-    //    only — it sits on the wire line (±WMID), outside the play boundary.
-    const WALL_LOW = 2.8;                       // brick wall height at the rim
-    const RUN = 2 * WMID;                        // corner-to-corner span
+    // Weathered concrete face, tiled along each wall run.
+    const WALL_LOW = 3.15;
+    const RUN = 2 * WMID;
     const brickFaceTex = (() => {
       const c = document.createElement("canvas"); c.width = 256; c.height = 128;
       WALL_THEME.drawFace(c.getContext("2d"), 256, 128);
       const t = new THREE.CanvasTexture(c);
       t.wrapS = t.wrapT = THREE.RepeatWrapping;
-      t.repeat.set(Math.max(1, Math.round(RUN / 10)), 1); // ~2-unit bricks along the run
+      t.repeat.set(Math.max(1, Math.round(RUN / 10)), 1);
+      t.encoding = THREE.sRGBEncoding;
       return t;
     })();
     const brickWallMat = new THREE.MeshStandardMaterial({
-      map: brickFaceTex, roughness: 0.6, metalness: 0.35,
-      emissive: 0x0b0b0e, emissiveIntensity: 0.35,
+      map: brickFaceTex, roughness: 0.9, metalness: 0.05, color: 0xb8bcc2,
     });
-    // Brick texture only on the four upright faces; the top and bottom get the
-    // plain dark stone so the wall's top edge doesn't show a grey textured strip.
-    // BoxGeometry face order: +x, -x, +y(top), -y(bottom), +z, -z.
-    const wallMats = [brickWallMat, brickWallMat, darkMat, darkMat, brickWallMat, brickWallMat];
+    const wallMats = [brickWallMat, brickWallMat, concreteDark, concreteDark, brickWallMat, brickWallMat];
     [
-      { w: RUN,    d: WALL_T, x: 0,     z: -WMID }, // north
-      { w: RUN,    d: WALL_T, x: 0,     z:  WMID }, // south
-      { w: WALL_T, d: RUN,    x: -WMID, z: 0     }, // west
-      { w: WALL_T, d: RUN,    x:  WMID, z: 0     }, // east
+      { w: RUN,    d: WALL_T, x: 0,     z: -WMID },
+      { w: RUN,    d: WALL_T, x: 0,     z:  WMID },
+      { w: WALL_T, d: RUN,    x: -WMID, z: 0     },
+      { w: WALL_T, d: RUN,    x:  WMID, z: 0     },
     ].forEach(({ w, d, x, z }) => {
-      const wall = mesh(new THREE.BoxGeometry(w, WALL_LOW, d), wallMats); // brick wall
+      const wall = mesh(new THREE.BoxGeometry(w, WALL_LOW, d), wallMats);
       wall.position.set(x, WALL_LOW / 2, z);
       rampart.add(wall);
+      // Inner coping / bevel trim.
+      const inwardX = x === 0 ? 0 : (x > 0 ? -1 : 1);
+      const inwardZ = z === 0 ? 0 : (z > 0 ? -1 : 1);
+      const trim = mesh(
+        new THREE.BoxGeometry(w === RUN ? w : 0.28, 0.22, d === RUN ? d : 0.28),
+        concreteDark
+      );
+      trim.position.set(x + inwardX * (WALL_T / 2 + 0.02), WALL_LOW + 0.08, z + inwardZ * (WALL_T / 2 + 0.02));
+      rampart.add(trim);
     });
 
-    // -- Barbed-wire perimeter fence (replaces the solid curtain walls). Tall
-    //    dark-steel posts strung with horizontal barbed strands run between the
-    //    corner towers; every strand is dotted with little crossed steel barbs,
-    //    and two extra strands cant inward on angled top arms — a high security
-    //    fence ringing the arena. Barbed strands are one merged LineSegments per
-    //    side (one draw call); posts and arms are thin cylinders. The fence sits
-    //    on the arena rim exactly where the curtain wall stood, so it never
-    //    overlaps the play floor.
-    const postMat = new THREE.MeshStandardMaterial({ color: 0x26292f, roughness: 0.5, metalness: 0.72 });
-    const wireMat = new THREE.LineBasicMaterial({ color: 0xb9c0c8, transparent: true, opacity: 0.9 });
-    const STRAND_YS = [1.5, 3.1, 4.7, 6.3, 7.9, FENCE_H]; // horizontal strand heights
-    const ARM_YS = [FENCE_H + 0.7, FENCE_H + 1.4];        // inward-canted top strands
-    const CANT = 1.3;                                     // inward lean of the top arm
+    // Yellow-and-black hazard stripes near inner corners.
+    const hazardTex = (() => {
+      const c = document.createElement("canvas"); c.width = 128; c.height = 32;
+      const g = c.getContext("2d");
+      g.fillStyle = "#111"; g.fillRect(0, 0, 128, 32);
+      g.fillStyle = "#e0b423";
+      for (let i = -32; i < 160; i += 16) {
+        g.beginPath();
+        g.moveTo(i, 32); g.lineTo(i + 10, 32); g.lineTo(i + 26, 0); g.lineTo(i + 16, 0);
+        g.closePath(); g.fill();
+      }
+      const t = new THREE.CanvasTexture(c);
+      t.wrapS = THREE.RepeatWrapping; t.repeat.set(2, 1);
+      return t;
+    })();
+    const hazardMat = new THREE.MeshStandardMaterial({ map: hazardTex, roughness: 0.7, metalness: 0.1 });
+    [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([sx, sz]) => {
+      const hx = mesh(new THREE.PlaneGeometry(6.4, 0.7), hazardMat);
+      hx.position.set(sx * (MAP_HALF - 3.4), 0.55, sz * (MAP_HALF - 0.08));
+      hx.rotation.y = sz > 0 ? Math.PI : 0;
+      rampart.add(hx);
+      const hz = mesh(new THREE.PlaneGeometry(6.4, 0.7), hazardMat);
+      hz.position.set(sx * (MAP_HALF - 0.08), 0.55, sz * (MAP_HALF - 3.4));
+      hz.rotation.y = sx > 0 ? -Math.PI / 2 : Math.PI / 2;
+      rampart.add(hz);
+    });
+
+    // Chain-link texture (transparent diamonds).
+    const chainTex = (() => {
+      const c = document.createElement("canvas"); c.width = c.height = 128;
+      const g = c.getContext("2d");
+      g.clearRect(0, 0, 128, 128);
+      g.strokeStyle = "rgba(198,206,216,0.95)";
+      g.lineWidth = 2.6;
+      for (let i = -128; i < 256; i += 12) {
+        g.beginPath(); g.moveTo(i, 0); g.lineTo(i + 128, 128); g.stroke();
+        g.beginPath(); g.moveTo(i, 128); g.lineTo(i + 128, 0); g.stroke();
+      }
+      const t = new THREE.CanvasTexture(c);
+      t.wrapS = t.wrapT = THREE.RepeatWrapping;
+      t.repeat.set(22, 8);
+      return t;
+    })();
+    const chainMat = new THREE.MeshStandardMaterial({
+      map: chainTex, transparent: true, alphaTest: 0.18, side: THREE.DoubleSide,
+      roughness: 0.45, metalness: 0.7, color: 0xc5ccd4, depthWrite: false,
+    });
+
+    const postMat = metalMat;
+    const wireMat = new THREE.LineBasicMaterial({ color: 0xc5ccd4, transparent: true, opacity: 0.92 });
+    const STRAND_YS = [WALL_LOW + 1.3, WALL_LOW + 2.7, WALL_LOW + 4.1, FENCE_H];
+    const ARM_YS = [FENCE_H + 0.7, FENCE_H + 1.4];
+    const CANT = 1.3;
+    const beaconGlows = [];
 
     const barbedFence = (axis, fixed, a, b) => {
-      const inward = fixed > 0 ? -1 : 1;                  // arms lean toward arena centre
+      const inward = fixed > 0 ? -1 : 1;
       const XZ = (p, off = 0) => axis === "x" ? [p, fixed + off] : [fixed + off, p];
+
+      // Chain-link panel spanning the run, sitting on the concrete wall.
+      const len = Math.abs(b - a);
+      const panel = new THREE.Mesh(new THREE.PlaneGeometry(len, FENCE_H - WALL_LOW + 0.2), chainMat);
+      const mid = (a + b) / 2;
+      if (axis === "x") {
+        panel.position.set(mid, WALL_LOW + (FENCE_H - WALL_LOW) / 2, fixed);
+      } else {
+        panel.position.set(fixed, WALL_LOW + (FENCE_H - WALL_LOW) / 2, mid);
+        panel.rotation.y = Math.PI / 2;
+      }
+      panel.castShadow = false;
+      rampart.add(panel);
+
       const pos = [];
       const seg = (x1, y1, z1, x2, y2, z2) => pos.push(x1, y1, z1, x2, y2, z2);
-
-      // Horizontal barbed strands, each dotted with crossed barbs.
       const BARB = 1.5;
       for (const y of STRAND_YS) {
         const [ax, az] = XZ(a), [bx, bz] = XZ(b);
         seg(ax, y, az, bx, y, bz);
         for (let p = a + BARB / 2; p < b; p += BARB) {
           const [x, z] = XZ(p);
-          if (axis === "x") { seg(x - 0.16, y - 0.22, z, x + 0.16, y + 0.22, z); seg(x - 0.16, y + 0.22, z, x + 0.16, y - 0.22, z); }
-          else { seg(x, y - 0.22, z - 0.16, x, y + 0.22, z + 0.16); seg(x, y + 0.22, z - 0.16, x, y - 0.22, z + 0.16); }
+          if (axis === "x") {
+            seg(x - 0.16, y - 0.22, z, x + 0.16, y + 0.22, z);
+            seg(x - 0.16, y + 0.22, z, x + 0.16, y - 0.22, z);
+          } else {
+            seg(x, y - 0.22, z - 0.16, x, y + 0.22, z + 0.16);
+            seg(x, y + 0.22, z - 0.16, x, y - 0.22, z + 0.16);
+          }
         }
       }
-      // Inward-canted top strands carried on the angled arms.
       for (const y of ARM_YS) {
         const [ax, az] = XZ(a, inward * CANT), [bx, bz] = XZ(b, inward * CANT);
         seg(ax, y, az, bx, y, bz);
@@ -523,194 +685,229 @@ export function createArenaGame(options) {
       g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
       rampart.add(new THREE.LineSegments(g, wireMat));
 
-      // Steel posts with an inward-canted top arm, spaced along the run and
-      // tucked short of the corner-tower footprints.
       const POST_STEP = 7.5;
       const n = Math.max(2, Math.round(Math.abs(b - a) / POST_STEP));
       const up = new THREE.Vector3(0, 1, 0);
       for (let i = 0; i <= n; i++) {
         const p = a + (b - a) * (i / n);
-        if (Math.abs(p) > WMID - T_W / 2 + 0.2) continue;
+        if (Math.abs(p) > WMID - 3.2) continue;
         const [x, z] = XZ(p);
-        const post = mesh(new THREE.CylinderGeometry(0.22, 0.3, FENCE_H, 8), postMat);
+        const post = mesh(new THREE.CylinderGeometry(0.16, 0.2, FENCE_H, 8), postMat);
         post.position.set(x, FENCE_H / 2, z); rampart.add(post);
         const [ex, ez] = XZ(p, inward * CANT);
-        const arm = mesh(new THREE.CylinderGeometry(0.12, 0.12, 1.95, 6), postMat);
+        const arm = mesh(new THREE.CylinderGeometry(0.08, 0.08, 1.95, 6), postMat);
         arm.position.set((x + ex) / 2, FENCE_H + 0.9, (z + ez) / 2);
         arm.quaternion.setFromUnitVectors(up, new THREE.Vector3(ex - x, 1.4, ez - z).normalize());
         rampart.add(arm);
+
+        // Red warning beacon on every other post.
+        if (i % 2 === 0) {
+          const lamp = mesh(new THREE.SphereGeometry(0.22, 10, 8), beaconMat);
+          lamp.position.set(x, FENCE_H + 0.28, z);
+          lamp.castShadow = false;
+          rampart.add(lamp);
+          const glow = new THREE.Sprite(new THREE.SpriteMaterial({
+            map: redGlowTex, transparent: true, blending: THREE.AdditiveBlending,
+            depthWrite: false, opacity: 0.85,
+          }));
+          glow.position.set(x, FENCE_H + 0.28, z);
+          glow.scale.set(2.6, 2.6, 1);
+          rampart.add(glow);
+          beaconGlows.push({ sprite: glow, phase: i * 0.7 + (fixed > 0 ? 1.3 : 0) });
+        }
       }
     };
-    barbedFence("x", -WMID, -WMID, WMID); // north
-    barbedFence("z", -WMID, -WMID, WMID); // west
-    barbedFence("z",  WMID, -WMID, WMID); // east
-    barbedFence("x",  WMID, -WMID, WMID); // south (near camera)
+    barbedFence("x", -WMID, -WMID, WMID);
+    barbedFence("z", -WMID, -WMID, WMID);
+    barbedFence("z",  WMID, -WMID, WMID);
+    barbedFence("x",  WMID, -WMID, WMID);
 
-    // -- Four corner beacon towers: a tall dark shaft banded with gold, GULAG
-    //    plaques on every face, a crenellated crown and a glowing gold lantern.
-    [[-WMID, -WMID], [WMID, -WMID], [-WMID, WMID], [WMID, WMID]].forEach(([x, z]) => {
-      const H = 15.5;
-      slab(T_W + 0.6, 0.9, T_W + 0.6, darkMat2, x, 0.45, z);      // base plinth
-      slab(T_W, H, T_W, darkMat, x, H / 2, z);                    // shaft
-      [3.6, 7.6, 11.6].forEach((ty) => slab(T_W + 0.35, 0.42, T_W + 0.35, goldMat, x, ty, z)); // gold bands
-      const pf = T_W / 2 + 0.05;                                  // GULAG plaques
-      [[0, pf, 0], [0, -pf, Math.PI], [pf, 0, Math.PI / 2], [-pf, 0, -Math.PI / 2]].forEach(([ox, oz, ry]) => {
-        const pl = new THREE.Mesh(new THREE.PlaneGeometry(2.7, 2.7), plaqueMat);
-        pl.position.set(x + ox, 9.6, z + oz); pl.rotation.y = ry; rampart.add(pl);
-      });
-      slab(T_W + 0.9, 1.0, T_W + 0.9, goldMat, x, H + 0.4, z);    // crown lip
-      slab(T_W + 0.3, 1.2, T_W + 0.3, darkMat2, x, H + 1.5, z);   // crown wall
-      const o = T_W / 2;                                          // crown merlons
-      [[-o, -o], [o, -o], [-o, o], [o, o]].forEach(([ox, oz]) => slab(0.85, 1.6, 0.85, goldMat, x + ox, H + 1.5, z + oz));
-      slab(T_W - 1.8, 2.8, T_W - 1.8, goldGlowMat, x, H + 3.3, z); // glowing lantern
-      slab(T_W - 0.6, 0.7, T_W - 0.6, goldMat, x, H + 5.0, z);     // lantern cap
-      slab(0.5, 1.5, 0.5, goldMat, x, H + 6.0, z);                 // finial spike
-      const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: goldGlowTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.95 }));
-      glow.position.set(x, H + 3.5, z); glow.scale.set(10, 10, 1); rampart.add(glow);
+    wallFX.push((t) => {
+      for (const B of beaconGlows) {
+        const f = 0.62 + 0.38 * (0.5 + 0.5 * Math.sin(t * 3.4 + B.phase));
+        B.sprite.material.opacity = 0.45 + 0.5 * f;
+        B.sprite.scale.set(2.2 + 0.7 * f, 2.2 + 0.7 * f, 1);
+      }
     });
 
-    // -- Hanging cloth banners above the two far walls (they replaced the old
-    //    rigid billboards). `wall` is "north" (z=-WMID, facing +z) or "west"
-    //    (x=-WMID, facing +x); `along` is the position down that wall. Each is a
-    //    rippled, swallowtailed fabric mesh slung from a gold-capped pole, with a
-    //    `content` painter drawing on top of the shared woven-cloth ground.
-
-    // Shared cloth ground: dark woven fabric with a gold hem + accent bands.
-    const bannerGround = (g, W, H) => {
-      const grd = g.createLinearGradient(0, 0, 0, H);
-      grd.addColorStop(0, "#15151b"); grd.addColorStop(0.55, "#0e0e13"); grd.addColorStop(1, "#08080b");
-      g.fillStyle = grd; g.fillRect(0, 0, W, H);
-      // Faint horizontal weave.
-      g.globalAlpha = 0.05; g.strokeStyle = "#ffffff"; g.lineWidth = 1;
-      for (let y = 0; y < H; y += 3) { g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); }
-      g.globalAlpha = 1;
-      // Gold hem around the edge + top/bottom accent bands.
-      g.strokeStyle = "#e8b23a"; g.lineWidth = Math.max(6, H * 0.03);
-      g.strokeRect(g.lineWidth, g.lineWidth, W - 2 * g.lineWidth, H - 2 * g.lineWidth);
-      g.fillStyle = "rgba(232,178,58,0.9)";
-      g.fillRect(W * 0.08, H * 0.13, W * 0.84, H * 0.016);
-      g.fillRect(W * 0.08, H * 0.855, W * 0.84, H * 0.016);
+    // Warm amber sconces along the inner concrete walls + a few real point lights.
+    const sconceLights = [];
+    const placeSconce = (x, y, z, nx, nz) => {
+      const housing = mesh(new THREE.BoxGeometry(0.55, 0.28, 0.38), metalMat);
+      housing.position.set(x, y, z);
+      rampart.add(housing);
+      const bulb = mesh(new THREE.BoxGeometry(0.38, 0.16, 0.18), sconceMat);
+      bulb.position.set(x + nx * 0.22, y - 0.04, z + nz * 0.22);
+      bulb.castShadow = false;
+      rampart.add(bulb);
+      const glow = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: amberGlowTex, transparent: true, blending: THREE.AdditiveBlending,
+        depthWrite: false, opacity: 0.7,
+      }));
+      glow.position.set(x + nx * 0.4, y - 0.2, z + nz * 0.4);
+      glow.scale.set(3.4, 2.4, 1);
+      rampart.add(glow);
     };
-    // A gold fill gradient for banner lettering.
+    for (let t = -MAP_HALF + 12; t <= MAP_HALF - 12; t += 16) {
+      placeSconce(t, 2.35, -MAP_HALF + 0.15, 0, 1);
+      placeSconce(t, 2.35,  MAP_HALF - 0.15, 0, -1);
+      placeSconce(-MAP_HALF + 0.15, 2.35, t, 1, 0);
+      placeSconce( MAP_HALF - 0.15, 2.35, t, -1, 0);
+    }
+    // Sparse real lights so the snow actually catches warm pools without
+    // blowing the shader light budget. Remaining sconces are emissive + baked.
+    [
+      [0, 3.2, -MAP_HALF + 2.2], [0, 3.2, MAP_HALF - 2.2],
+      [-MAP_HALF + 2.2, 3.2, 0], [MAP_HALF - 2.2, 3.2, 0],
+      [-MAP_HALF + 8, 3.2, -MAP_HALF + 8],
+    ].forEach(([x, y, z]) => {
+      const pl = new THREE.PointLight(0xffb15a, LOW_QUALITY ? 0.95 : 1.55, 26, 2);
+      pl.position.set(x, y, z);
+      rampart.add(pl);
+      sconceLights.push(pl);
+    });
+
+    // Left-corner watchtower / beacon pylon. With the lobby camera centered,
+    // the screen-left diamond point is the west-south corner (-WMID, +WMID).
+    {
+      const x = -WMID, z = WMID;
+      const H = 16.4;
+      slab(6.4, 1.2, 6.4, concreteDark, x, 0.6, z);
+      slab(5.2, H, 5.2, new THREE.MeshStandardMaterial({ color: 0x2a2d32, roughness: 0.78, metalness: 0.18 }), x, H / 2, z);
+      slab(5.7, 0.32, 5.7, metalMat, x, 5.2, z);
+      slab(5.7, 0.32, 5.7, metalMat, x, 10.2, z);
+      const nameTex = (() => {
+        const c = document.createElement("canvas"); c.width = 256; c.height = 64;
+        const g = c.getContext("2d");
+        g.fillStyle = "#121418"; g.fillRect(0, 0, 256, 64);
+        g.strokeStyle = "#e0b423"; g.lineWidth = 6; g.strokeRect(4, 4, 248, 56);
+        g.fillStyle = "#f0c84a"; g.font = "bold 32px Arial";
+        g.textAlign = "center"; g.textBaseline = "middle";
+        g.fillText("GULAG", 128, 34);
+        return new THREE.CanvasTexture(c);
+      })();
+      const plaque = new THREE.Mesh(
+        new THREE.PlaneGeometry(3.4, 0.85),
+        new THREE.MeshStandardMaterial({ map: nameTex, roughness: 0.5, metalness: 0.2, emissive: 0x3a2a08, emissiveIntensity: 0.45 })
+      );
+      plaque.position.set(x + 2.66, 8.4, z);
+      plaque.rotation.y = Math.PI / 2;
+      rampart.add(plaque);
+      const plaque2 = plaque.clone();
+      plaque2.position.set(x, 8.4, z + 2.66);
+      plaque2.rotation.y = 0;
+      rampart.add(plaque2);
+      slab(6.0, 0.8, 6.0, metalMat, x, H + 0.35, z);
+      slab(3.8, 3.1, 3.8, goldGlowMat, x, H + 2.2, z);
+      slab(4.4, 0.4, 4.4, goldMat, x, H + 3.9, z);
+      const glow = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: goldGlowTex, transparent: true, blending: THREE.AdditiveBlending,
+        depthWrite: false, opacity: 1,
+      }));
+      glow.position.set(x, H + 2.2, z);
+      glow.scale.set(16, 16, 1);
+      rampart.add(glow);
+      const towerLight = new THREE.PointLight(0xffc14a, 2.1, 34, 2);
+      towerLight.position.set(x, H + 2.2, z);
+      rampart.add(towerLight);
+    }
+
+    // Smaller corner posts with red beacons on the other three corners.
+    [[WMID, -WMID], [-WMID, -WMID], [WMID, WMID]].forEach(([x, z]) => {
+      slab(2.2, 1.1, 2.2, concreteDark, x, 0.55, z);
+      const post = mesh(new THREE.CylinderGeometry(0.28, 0.34, FENCE_H + 1.2, 8), metalMat);
+      post.position.set(x, (FENCE_H + 1.2) / 2, z);
+      rampart.add(post);
+      const lamp = mesh(new THREE.SphereGeometry(0.32, 10, 8), beaconMat);
+      lamp.position.set(x, FENCE_H + 1.45, z);
+      lamp.castShadow = false;
+      rampart.add(lamp);
+      const glow = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: redGlowTex, transparent: true, blending: THREE.AdditiveBlending,
+        depthWrite: false, opacity: 0.9,
+      }));
+      glow.position.set(x, FENCE_H + 1.45, z);
+      glow.scale.set(3.4, 3.4, 1);
+      rampart.add(glow);
+      beaconGlows.push({ sprite: glow, phase: x + z });
+    });
+
+    // Rigid gold-framed billboards.
+    const makeBillboardTex = (w, h, painter) => {
+      const CW = Math.round(w * 56), CH = Math.round(h * 56);
+      const c = document.createElement("canvas"); c.width = CW; c.height = CH;
+      const g = c.getContext("2d");
+      const state = { fontReady: false, img: null };
+      const paint = () => {
+        g.fillStyle = "#0c0d10"; g.fillRect(0, 0, CW, CH);
+        g.strokeStyle = "#f0c84a"; g.lineWidth = Math.max(8, CH * 0.06);
+        g.shadowColor = "rgba(240,200,74,0.85)"; g.shadowBlur = 16;
+        g.strokeRect(g.lineWidth, g.lineWidth, CW - 2 * g.lineWidth, CH - 2 * g.lineWidth);
+        g.shadowBlur = 0;
+        painter(g, CW, CH, state);
+      };
+      paint();
+      const tex = new THREE.CanvasTexture(c);
+      tex.encoding = THREE.sRGBEncoding;
+      const repaint = () => { paint(); tex.needsUpdate = true; };
+      try { document.fonts?.load('700 100px "Black Ops One"').then(() => { state.fontReady = true; repaint(); }).catch(() => {}); } catch (_) {}
+      return { tex, state, repaint };
+    };
+    const bannerFont = (state, px) => `700 ${Math.round(px)}px ${state.fontReady ? '"Black Ops One", serif' : "Arial"}`;
     const goldTextFill = (g, y0, y1) => {
       const tg = g.createLinearGradient(0, y0, 0, y1);
       tg.addColorStop(0, "#ffe89a"); tg.addColorStop(0.5, "#ffcf4a"); tg.addColorStop(1, "#c8940a");
       return tg;
     };
-    // A rippled, swallowtailed cloth mesh (custom grid so the fabric can wave and
-    // the bottom edge can carry the banner notch). Fold count scales with width so
-    // wide, horizontal banners get more drapes.
-    const makeClothBanner = (w, h) => {
-      const NX = Math.max(20, Math.round(w * 2.4)), NY = 20;
-      const tail = h * 0.16, amp = 0.5, waves = Math.max(2, Math.round(w / 4));
-      const positions = [], uvs = [], indices = [];
-      for (let j = 0; j <= NY; j++) {
-        const v = j / NY;                              // 0 top → 1 bottom
-        for (let i = 0; i <= NX; i++) {
-          const u = i / NX;
-          const notch = tail * (1 - Math.abs(2 * u - 1)); // swallowtail: centre cut up
-          const topY = h / 2, botY = -h / 2 + notch;
-          const y = topY + (botY - topY) * v;
-          // Keep the middle flat and legible: the drape curl is weighted toward
-          // the two ends (edge≈0 across the centre, rising to 1 at the edges) and
-          // eases in toward the hanging bottom.
-          const edge = Math.pow(Math.abs(2 * u - 1), 2.6); // flat centre → curled ends
-          const z = Math.sin(u * Math.PI * waves) * amp * edge * (0.45 + 0.55 * v);
-          positions.push((u - 0.5) * w, y, z);
-          uvs.push(u, 1 - v);
-        }
-      }
-      for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) {
-        const a = j * (NX + 1) + i, b = a + 1, c2 = a + (NX + 1), d = c2 + 1;
-        indices.push(a, c2, b, b, c2, d);
-      }
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-      geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
-      geo.setIndex(indices);
-      geo.computeVertexNormals();
-      return geo;
-    };
-    // Build + hang a cloth banner. `content(g, W, H, state)` paints on the cloth
-    // ground; it is re-run (with a texture re-upload) whenever an async input
-    // arrives — the display font loading, or `state.img` becoming available.
-    const placeBanner = (wall, along, w, h, content) => {
-      const CW = Math.round(w * 56), CH = Math.round(h * 56);
-      const c = document.createElement("canvas"); c.width = CW; c.height = CH;
-      const g = c.getContext("2d");
-      const state = { fontReady: false, img: null };
-      const paint = () => { bannerGround(g, CW, CH); content(g, CW, CH, state); };
-      paint();
-      const tex = new THREE.CanvasTexture(c);
-      const repaint = () => { paint(); tex.needsUpdate = true; };
-      try { document.fonts?.load('700 100px "Black Ops One"').then(() => { state.fontReady = true; repaint(); }).catch(() => {}); } catch (_) {}
-      const clothMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.9, metalness: 0.05, emissive: 0x161616, emissiveIntensity: 0.32, side: THREE.DoubleSide });
-
-      const grp = new THREE.Group();
-      const banner = new THREE.Mesh(makeClothBanner(w, h), clothMat);
-      banner.castShadow = true; banner.receiveShadow = true; grp.add(banner);
-      // Hanging pole across the top, with gold end caps.
-      const poleY = h / 2 + 0.4;
-      const pole = mesh(new THREE.CylinderGeometry(0.26, 0.26, w + 2.4, 10), darkMat);
-      pole.rotation.z = Math.PI / 2; pole.position.set(0, poleY, 0); grp.add(pole);
-      [-1, 1].forEach((s) => {
-        const cap = mesh(new THREE.SphereGeometry(0.45, 12, 9), goldMat);
-        cap.position.set(s * (w / 2 + 1.2), poleY, 0); grp.add(cap);
-        // Bracket from each pole end.
-        const postM = mesh(new THREE.BoxGeometry(0.4, 3.0, 0.4), darkMat);
-        postM.position.set(s * (w / 2 + 0.7), poleY - 1.8, -0.1); grp.add(postM);
+    const placeBillboard = (wall, along, w, h, painter) => {
+      const { tex, state, repaint } = makeBillboardTex(w, h, painter);
+      const mat = new THREE.MeshStandardMaterial({
+        map: tex, roughness: 0.45, metalness: 0.15,
+        emissive: 0x2a2208, emissiveIntensity: 0.4,
       });
-      // Gold straps tying the cloth top to the pole, spaced across the width.
-      const nStrap = Math.max(2, Math.round(w / 3.2));
-      for (let k = 0; k <= nStrap; k++) {
-        const strap = mesh(new THREE.BoxGeometry(0.22, 0.9, 0.16), goldMat);
-        strap.position.set((k / nStrap - 0.5) * w * 0.82, h / 2 + 0.1, 0.12); grp.add(strap);
-      }
-
-      const cy = WALL_H + 3 + h / 2;
-      if (wall === "north") grp.position.set(along, cy, -WMID);
-      else { grp.position.set(-WMID, cy, along); grp.rotation.y = Math.PI / 2; }
+      const board = mesh(new THREE.BoxGeometry(w, h, 0.22), mat);
+      const frame = mesh(new THREE.BoxGeometry(w + 0.35, h + 0.35, 0.12), goldMat);
+      const grp = new THREE.Group();
+      frame.position.z = -0.08;
+      grp.add(frame, board);
+      const cy = WALL_LOW + 4.6 + h / 2;
+      if (wall === "north") grp.position.set(along, cy, -WMID - 0.2);
+      else if (wall === "west") { grp.position.set(-WMID - 0.2, cy, along); grp.rotation.y = Math.PI / 2; }
+      else { grp.position.set(WMID + 0.2, cy, along); grp.rotation.y = -Math.PI / 2; }
       rampart.add(grp);
       return { state, repaint };
     };
 
-    // Content painters (drawn on top of the cloth ground) --------------------
-    const bannerFont = (state, px) => `700 ${Math.round(px)}px ${state.fontReady ? '"Black Ops One", serif' : "Arial"}`;
-    const drawGulag = (g, W, H, state) => {
+    placeBillboard("west", 8, 16, 6.4, (g, W, H, state) => {
       g.textAlign = "center"; g.textBaseline = "middle";
       g.fillStyle = goldTextFill(g, H * 0.28, H * 0.72);
-      g.font = bannerFont(state, H * 0.34);
+      g.font = bannerFont(state, H * 0.42);
       g.fillText("GULAG", W / 2, H * 0.52);
-    };
-    const drawTrade = (g, W, H, state) => {
+    });
+    placeBillboard("north", -6, 18, 6.6, (g, W, H, state) => {
       g.textAlign = "center"; g.textBaseline = "middle";
-      g.fillStyle = goldTextFill(g, H * 0.28, H * 0.48); g.font = bannerFont(state, H * 0.17);
-      g.fillText("NO ONE ESCAPES", W / 2, H * 0.4);
-      g.fillStyle = goldTextFill(g, H * 0.6, H * 0.74); g.font = bannerFont(state, H * 0.13);
+      g.fillStyle = goldTextFill(g, H * 0.22, H * 0.46);
+      g.font = bannerFont(state, H * 0.18);
+      g.fillText("NO ONE ESCAPES", W / 2, H * 0.38);
+      g.fillStyle = goldTextFill(g, H * 0.56, H * 0.78);
+      g.font = bannerFont(state, H * 0.14);
       g.fillText("ONLY ONE WALKS OUT", W / 2, H * 0.66);
-    };
-    // Sponsor logo, contained inside the hem with its aspect ratio preserved.
-    // (Asset: assets/solana.png — swap this file to re-brand the arena
-    // banner; the render path is otherwise chain-agnostic.)
-    const drawLogo = (g, W, H, state) => {
+    });
+    const logoBoard = placeBillboard("east", 10, 10, 6.2, (g, W, H, state) => {
       if (!state.img) return;
-      const pad = Math.min(W, H) * 0.2;
+      const pad = Math.min(W, H) * 0.16;
       const availW = W - pad * 2, availH = H - pad * 2;
       const scale = Math.min(availW / state.img.width, availH / state.img.height);
       const dw = state.img.width * scale, dh = state.img.height * scale;
       g.drawImage(state.img, (W - dw) / 2, (H - dh) / 2, dw, dh);
-    };
-
-    placeBanner("west",  0,  17, 8, drawGulag);        // GULAG cloth banner
-    placeBanner("north", -14, 17, 7, drawTrade);       // NO ONE ESCAPES
-    const rhBanner = placeBanner("north", 15, 12, 6.5, drawLogo); // sponsor logo
+    });
     const rhImg = new Image();
-    rhImg.onload = () => { rhBanner.state.img = rhImg; rhBanner.repaint(); };
+    rhImg.onload = () => { logoBoard.state.img = rhImg; logoBoard.repaint(); };
     rhImg.src = "/solana.png";
-
 
     scene.add(rampart);
   }
+
 
   // -- Pixelated GULAG ground decals (black pixel squares, random) --------
   const gulagGroups = [];
@@ -720,6 +917,7 @@ export function createArenaGame(options) {
       disposeObject3D(g);
     });
     gulagGroups.length = 0;
+    return; // snow yard stays unmarked; collision is unchanged
     const CW = 56, CH = 10;
     const dc = document.createElement("canvas");
     dc.width = CW; dc.height = CH;
@@ -754,7 +952,7 @@ export function createArenaGame(options) {
 
 
   // -- Snow -----------------------------------------------------------------
-  const SNOW_COUNT = 1400, SNOW_AREA = 48, SNOW_TOP = 30;
+  const SNOW_COUNT = LOW_QUALITY ? 900 : 1800, SNOW_AREA = 110, SNOW_TOP = 34;
   const snowGeo = new THREE.BufferGeometry();
   const snowPos = new Float32Array(SNOW_COUNT * 3);
   const snowVel = new Float32Array(SNOW_COUNT);
@@ -780,7 +978,7 @@ export function createArenaGame(options) {
     return new THREE.CanvasTexture(c);
   }
   const snow = new THREE.Points(snowGeo, new THREE.PointsMaterial({
-    size: 0.34, map: makeFlake(), transparent: true, depthWrite: false, opacity: 0.9, sizeAttenuation: true
+    size: 0.28, map: makeFlake(), transparent: true, depthWrite: false, opacity: 0.82, sizeAttenuation: true
   }));
   scene.add(snow);
 
@@ -1565,7 +1763,7 @@ export function createArenaGame(options) {
     for (let i = 0; i < count; i++) {
       const ox = (rng() * 2 - 1) * 0.4, oz = (rng() * 2 - 1) * 0.4;
       const h  = 0.3 + rng() * 0.35;
-      const col = rng() < 0.5 ? 0x4a7a38 : 0x5a8a42;
+      const col = rng() < 0.5 ? 0x2a3324 : 0x3a3224;
       pushDecoBox(x + ox, h / 2, z + oz, 0.12, h, 0.12, rng() * Math.PI, col);
     }
     // Occasional wildflower poking out of a tuft
@@ -1614,16 +1812,16 @@ export function createArenaGame(options) {
     const rand = rng || Math.random.bind(Math);
     const sc = 0.68 + rand() * 0.66;            // 0.68 – 1.34 scale
     const g = new THREE.Group();
-    const trunk = box(0.5, 1.6, 0.5, 0x5c3d1e); trunk.position.y = 0.8;
-    // Two foliage shades so a stand of trees doesn't read as copy-paste
+    const trunk = box(0.42, 1.35, 0.42, 0x3d2916); trunk.position.y = 0.68;
+    // Three voxel pine tiers with snow caps — same RNG as the sim (scale + shade).
     const dark = rand() < 0.45;
-    const f1 = box(2.0, 1.4, 2.0, dark ? 0x27522a : 0x2d5e2a); f1.position.y = 2.0;
-    const f2 = box(1.3, 1.2, 1.3, dark ? 0x1f451e : 0x254f22); f2.position.y = 3.0;
-    // Snow resting on each canopy tier — ties the trees to the falling snow,
-    // snow-capped peaks and towers. Tiny slabs, so they skip the shadow pass.
-    const s1 = box(2.06, 0.16, 2.06, 0xe6eef6); s1.position.y = 2.76; s1.castShadow = false;
-    const s2 = box(1.36, 0.14, 1.36, 0xf1f6fb); s2.position.y = 3.65; s2.castShadow = false;
-    g.add(trunk, f1, f2, s1, s2);
+    const f1 = box(2.15, 1.05, 2.15, dark ? 0x1a3a22 : 0x214828); f1.position.y = 1.85;
+    const f2 = box(1.55, 0.95, 1.55, dark ? 0x16341c : 0x1c4024); f2.position.y = 2.7;
+    const f3 = box(0.95, 0.85, 0.95, dark ? 0x122c18 : 0x183820); f3.position.y = 3.45;
+    const s1 = box(2.22, 0.16, 2.22, 0xe8eef4); s1.position.y = 2.42; s1.castShadow = false;
+    const s2 = box(1.62, 0.14, 1.62, 0xf2f6fa); s2.position.y = 3.22; s2.castShadow = false;
+    const s3 = box(1.02, 0.14, 1.02, 0xf7fafc); s3.position.y = 3.92; s3.castShadow = false;
+    g.add(trunk, f1, f2, f3, s1, s2, s3);
     g.scale.setScalar(sc * PROP_SCALE);
     g.position.set(x, 0, z);
     mapGroup.add(g);
@@ -1634,18 +1832,27 @@ export function createArenaGame(options) {
     const tierScales = [0.48 + rng() * 0.22, 0.82 + rng() * 0.30, 1.40 + rng() * 0.45];
     const sc = tierScales[tier] ?? tierScales[1];
     const g = new THREE.Group();
-    // Rocky base + snow-capped cone.
+    // Faceted snow-dusted boulder — same collision radius as the old peak.
     const rock = new THREE.Mesh(
-      new THREE.ConeGeometry(2.6, 2.2, 7),
-      new THREE.MeshStandardMaterial({ color: 0x8b8f96, roughness: 1, flatShading: true })
+      new THREE.DodecahedronGeometry(2.15, 0),
+      new THREE.MeshStandardMaterial({ color: 0x6e7278, roughness: 0.96, metalness: 0.04, flatShading: true })
     );
-    rock.position.y = 1.1; rock.castShadow = true; rock.receiveShadow = true;
+    rock.scale.set(1.15, 0.78, 1.05);
+    rock.position.y = 1.15; rock.castShadow = true; rock.receiveShadow = true;
+    const chip = new THREE.Mesh(
+      new THREE.DodecahedronGeometry(1.15, 0),
+      new THREE.MeshStandardMaterial({ color: 0x5c6066, roughness: 1, flatShading: true })
+    );
+    chip.position.set(1.15, 0.7, -0.55);
+    chip.rotation.set(0.4, 0.7, 0.2);
+    chip.castShadow = true; chip.receiveShadow = true;
     const snow = new THREE.Mesh(
-      new THREE.ConeGeometry(1.7, 2.4, 7),
-      new THREE.MeshStandardMaterial({ color: 0xf4f8fb, roughness: 0.9, flatShading: true })
+      new THREE.DodecahedronGeometry(1.35, 0),
+      new THREE.MeshStandardMaterial({ color: 0xeef3f8, roughness: 0.88, flatShading: true })
     );
-    snow.position.y = 2.6; snow.castShadow = true;
-    g.add(rock, snow);
+    snow.scale.set(1.2, 0.38, 1.1);
+    snow.position.y = 1.85; snow.castShadow = false;
+    g.add(rock, chip, snow);
     g.scale.setScalar(sc * PROP_SCALE);
     g.rotation.y = rng() * Math.PI;
     g.position.set(x, 0, z);
@@ -1658,13 +1865,13 @@ export function createArenaGame(options) {
     // upsizes the whole boulder consistently.
     const sz = (1.1 + rng() * 0.8) * PROP_SCALE;
     const rock = new THREE.Mesh(
-      new THREE.SphereGeometry(sz, 6, 5),
-      new THREE.MeshStandardMaterial({ color: 0x7a7875, roughness: 1, flatShading: true }),
+      new THREE.DodecahedronGeometry(sz, 0),
+      new THREE.MeshStandardMaterial({ color: 0x6a6d72, roughness: 0.97, flatShading: true }),
     );
     rock.position.y = sz * 0.45;
     rock.rotation.set(rng() * 0.6, rng() * Math.PI * 2, rng() * 0.6);
-    rock.castShadow = true;
-    const snowCap = box(sz * 1.3, sz * 0.32, sz * 1.3, 0xdde9f5);
+    rock.castShadow = true; rock.receiveShadow = true;
+    const snowCap = box(sz * 1.3, sz * 0.32, sz * 1.3, 0xe8eef4);
     snowCap.position.y = sz * 1.0;
     g.add(rock, snowCap);
     g.position.set(x, 0, z);
@@ -1680,12 +1887,20 @@ export function createArenaGame(options) {
     // Cylinder lying on its side: rotate so axis runs along local X, then spin in Y.
     const logMesh = new THREE.Mesh(
       new THREE.CylinderGeometry(thick, thick * 1.12, len, 7),
-      new THREE.MeshStandardMaterial({ color: 0x4a2e12, roughness: 1, metalness: 0 })
+      new THREE.MeshStandardMaterial({ color: 0x5a3a1c, roughness: 0.92, metalness: 0.02 })
     );
     logMesh.rotation.z = Math.PI / 2;  // lay flat
     logMesh.position.y = thick;         // sit on ground
     logMesh.castShadow = true; logMesh.receiveShadow = true;
-    g.add(logMesh);
+    const snowDust = new THREE.Mesh(
+      new THREE.CylinderGeometry(thick * 0.92, thick * 1.02, len * 0.92, 7),
+      new THREE.MeshStandardMaterial({ color: 0xe4ebf2, roughness: 0.9 })
+    );
+    snowDust.rotation.z = Math.PI / 2;
+    snowDust.position.y = thick * 1.55;
+    snowDust.scale.set(1, 1, 0.42);
+    snowDust.castShadow = false;
+    g.add(logMesh, snowDust);
     const ry = rng() * Math.PI;
     g.rotation.y = ry;
     g.position.set(x, 0, z);
@@ -1789,37 +2004,42 @@ export function createArenaGame(options) {
       }
     };
 
-    rctx.save(); rctx.strokeStyle = "rgba(94,17,22,0.35)";
-    rctx.lineWidth = lw + 10; rctx.lineCap = "round"; rctx.lineJoin = "round";
+    rctx.save(); rctx.strokeStyle = "rgba(62,8,12,0.55)";
+    rctx.lineWidth = lw + 12; rctx.lineCap = "round"; rctx.lineJoin = "round";
     drawPath(); rctx.stroke(); rctx.restore();
 
-    // Pale foam rim hugging both banks — peeks out from under the water stroke
-    rctx.save(); rctx.strokeStyle = "rgba(241,167,172,0.6)";
-    rctx.lineWidth = lw + 4; rctx.lineCap = "round"; rctx.lineJoin = "round";
+    // Dark packed-earth rim where snow meets the crimson path.
+    rctx.save(); rctx.strokeStyle = "rgba(92,16,20,0.72)";
+    rctx.lineWidth = lw + 5; rctx.lineCap = "round"; rctx.lineJoin = "round";
     drawPath(); rctx.stroke(); rctx.restore();
 
-    // Whole river painted in the deep-water shade, bank to bank
-    rctx.save(); rctx.strokeStyle = "rgba(122,22,28,0.88)";
+    // Deep crimson / blood-red path, bank to bank.
+    rctx.save(); rctx.strokeStyle = "rgba(168,16,26,0.98)";
     rctx.lineWidth = lw; rctx.lineCap = "round"; rctx.lineJoin = "round";
     drawPath(); rctx.stroke(); rctx.restore();
 
-    // Static sun glints on the surface — baked into the texture, zero runtime cost
-    rctx.fillStyle = "rgba(255,164,171,0.5)";
+    // Subtle wear variation — same RNG consumption as the old surface glints.
     for (let i = 0; i < 110; i++) {
       const sp = sampledPts[Math.floor(rng() * sampledPts.length)];
       const u = toU(sp.x) + (rng() * 2 - 1) * lw * 0.34;
       const v = toV(sp.z) + (rng() * 2 - 1) * lw * 0.34;
-      rctx.fillRect(u, v, 1.6 + rng() * 1.6, 1);
+      const shade = rng();
+      rctx.fillStyle = shade < 0.5 ? "rgba(78,8,14,0.35)" : "rgba(156,28,34,0.28)";
+      rctx.fillRect(u, v, 2.2 + shade * 2.4, 1.4);
     }
 
     const tex   = new THREE.CanvasTexture(rc);
+    tex.encoding = THREE.sRGBEncoding;
     const plane = new THREE.Mesh(
       new THREE.PlaneGeometry(MAP_WORLD, MAP_WORLD),
-      new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }),
+      new THREE.MeshStandardMaterial({
+        map: tex, transparent: true, depthWrite: false,
+        roughness: 0.78, metalness: 0.04,
+      }),
     );
+    plane.receiveShadow = true;
     plane.rotation.x = -Math.PI / 2;
     plane.position.y  = 0.05;
-    plane.receiveShadow = false;
     mapGroup.add(plane);
 
     // -- Void-nebula overlay — the same blue as the water above, reimagined as
@@ -1871,7 +2091,8 @@ export function createArenaGame(options) {
         }),
       );
       nplane.rotation.x = -Math.PI / 2;
-      nplane.position.y = 0.061; // above the water plane (0.05), below the fish (0.09)
+      nplane.position.y = 0.061;
+      nplane.visible = false; // crimson path stays matte; RNG above still consumed
       mapGroup.add(nplane);
       riverNebulaMat = nplane.material;
     }
@@ -1914,7 +2135,7 @@ export function createArenaGame(options) {
       return { x: a.x + dx * t, z: a.z + dz * t, dirx: dx / len, dirz: dz / len };
     };
 
-    const FISH_COLORS = [0xe8963c, 0xd4a017, 0xf2ce5b];
+    const FISH_COLORS = [0x6a1218, 0x4a0e14, 0x7a1a20];
     const fishCount = 8 + Math.floor(rng() * 4); // 8–11 per river
     for (let i = 0; i < fishCount; i++) {
       const mat = new THREE.MeshStandardMaterial({
@@ -1931,6 +2152,7 @@ export function createArenaGame(options) {
       fishG.add(body, tail);
       fishG.scale.setScalar(PROP_SCALE);
       fishG.position.y = 0.09; // just above the water plane (y = 0.05)
+      fishG.visible = false; // crimson path is dry snow-yard dressing
       mapGroup.add(fishG);
       riverFish.push({
         g: fishG, posAt,
@@ -1962,10 +2184,12 @@ export function createArenaGame(options) {
       }
       geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
       const mat = new THREE.PointsMaterial({
-        size: 0.7 * PROP_SCALE, map: makeFlake(), color: 0xff9198,
+        size: 0.45 * PROP_SCALE, map: makeFlake(), color: 0x8a2028,
         transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.85,
       });
-      mapGroup.add(new THREE.Points(geo, mat));
+      const motes = new THREE.Points(geo, mat);
+      motes.visible = false;
+      mapGroup.add(motes);
       riverMotes = { geo, dists, speeds, lats, posAt, mat };
     }
 
@@ -1999,7 +2223,7 @@ export function createArenaGame(options) {
         q.setFromEuler(e.set((rng() * 2 - 1) * 0.14, rng() * Math.PI, (rng() * 2 - 1) * 0.14));
         m4.compose(p.set(rx, 0, rz), q, s.set(PROP_SCALE, (0.7 + rng() * 0.9) * PROP_SCALE, PROP_SCALE));
         reeds.setMatrixAt(placed, m4);
-        reeds.setColorAt(placed, col.setHex(rng() < 0.4 ? 0x7d8a44 : 0x5d7036));
+        reeds.setColorAt(placed, col.setHex(rng() < 0.4 ? 0x2c3324 : 0x3a3224));
         placed++;
       }
       reeds.count = placed;
@@ -2025,10 +2249,11 @@ export function createArenaGame(options) {
         // Sits above the water plane (0.05) and below the fish (0.09)
         m4.compose(p.set(px, 0.07, pz), q, s.set(sc, sc, 1));
         pads.setMatrixAt(padCount, m4);
-        pads.setColorAt(padCount, col.setHex(rng() < 0.5 ? 0x3f6e33 : 0x4a7a3a));
+        pads.setColorAt(padCount, col.setHex(rng() < 0.5 ? 0x5a1016 : 0x6a181c));
         padCount++;
       }
       pads.count = padCount;
+      pads.visible = false;
       mapGroup.add(pads);
     }
   }
@@ -2998,7 +3223,7 @@ export function createArenaGame(options) {
 
   // -- Health bars ----------------------------------------------------------
   const _bv = new THREE.Vector3();
-  const _sunOffset = new THREE.Vector3(20, 40, 12); // pre-alloc: reused every frame
+  const _sunOffset = new THREE.Vector3(-22, 48, 16); // cool moon key, reused every frame
   const _bulletDir = new THREE.Vector3();            // pre-alloc: reused per bullet per frame
   const _wasdR = new THREE.Vector3();
   const _wasdF = new THREE.Vector3();
@@ -3492,9 +3717,6 @@ export function createArenaGame(options) {
     scene.background = skyTex;
     applyFog();
     if (name === "game") makeGulagDecal();
-    const newTex = makeGroundTex(theme.ground);
-    ground.material.map.dispose();
-    ground.material.map = newTex;
     ground.material.needsUpdate = true;
     buildGrid();
     border.material.color.setHex(theme.border);
@@ -3511,13 +3733,18 @@ export function createArenaGame(options) {
     buildMinimapStatic();
   }
 
-  // Home / lobby background: dress the idle arena with the full map — river,
-  // trees, snow peaks, corner towers — plus the GULAG ground mark, so the
-  // landing page shows the real arena instead of an empty grid.
+  // Home / lobby background: dress the idle arena with the full snow yard —
+  // crimson path, pines, boulders, logs, prison perimeter — so the landing
+  // page shows the real arena instead of an empty grid.
   function idleArena() {
     generateMap("home-showcase");
     makeGulagDecal();
     buildMinimapStatic();
+    // Home backdrop frames the whole prison yard, matching the reference.
+    following = false;
+    camCenter.set(0, 0, 0);
+    camera.zoom = 0.30;
+    camera.updateProjectionMatrix();
   }
 
   // -- Resize ---------------------------------------------------------------
@@ -3723,8 +3950,8 @@ export function createArenaGame(options) {
     }
     camera.position.set(camCenter.x + CAM_OFFSET.x + shakeX, CAM_OFFSET.y, camCenter.z + CAM_OFFSET.z + shakeZ);
     camera.lookAt(camCenter.x + shakeX, 1, camCenter.z + shakeZ);
-    sun.position.copy(player.group.position).add(_sunOffset);
-    sun.target.position.copy(player.group.position);
+    sun.position.set(camCenter.x + _sunOffset.x, _sunOffset.y, camCenter.z + _sunOffset.z);
+    sun.target.position.set(camCenter.x, 0, camCenter.z);
 
     const sp = snowGeo.attributes.position.array, t = clock.elapsedTime;
     for (let i = 0; i < SNOW_COUNT; i++) {
@@ -3763,9 +3990,9 @@ export function createArenaGame(options) {
       marker.scale.set(s, s, 1);
     }
 
-    player.group.visible = player.connected;
-    aiRaiders.forEach((r) => { r.group.visible = foeMode === "ai" && r.connected; });
-    opponents.forEach((o) => { o.group.visible = foeMode === "net" && o.connected; });
+    player.group.visible = viewIsGame && player.connected;
+    aiRaiders.forEach((r) => { r.group.visible = viewIsGame && foeMode === "ai" && r.connected; });
+    opponents.forEach((o) => { o.group.visible = viewIsGame && foeMode === "net" && o.connected; });
     updateBar(player);
     aiRaiders.forEach((r) => updateBar(r));
     opponents.forEach((o) => updateBar(o));

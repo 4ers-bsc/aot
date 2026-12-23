@@ -2796,7 +2796,7 @@ function showLobby() {
   const connected = !!state.user;
   toggle(els.signInWalletBtn, !connected);
   toggle(els.howToPlayBtn, true);
-  toggle(els.profileBtn, connected);
+  toggle(els.profileBtn, true);
   toggle(els.demoBtn, true);
   // One hero CTA: connects the wallet first, becomes PLAY PVP after —
   // startPvp() falls back to signIn() when no wallet is connected.
