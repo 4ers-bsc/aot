@@ -179,10 +179,6 @@ html[data-color-theme="arctic"] .admin-overlay {
   --a-red-hi: #7dd3fc;
   --a-red-bg: rgba(56, 189, 248, 0.14);
 }
-html[data-color-theme="arctic"] .home-chat {
-  --hc-yes: var(--accent);
-  --hc-no: var(--accent-dim);
-}
 html[data-color-theme="arctic"],
 html[data-color-theme="arctic"] body {
   background: radial-gradient(circle at 50% -10%, rgba(255, 255, 255, 0.06), transparent 40%),
@@ -1472,13 +1468,6 @@ html[data-color-theme="arctic"] .tut-icon {
 html[data-color-theme="arctic"] .tut-btn-primary {
   color: #070d18;
 }
-html[data-color-theme="arctic"] .home-chat {
-  --hc-yes: #38bdf8;
-  --hc-no: #38bdf8;
-}
-html[data-color-theme="arctic"] .home-chat-head {
-  background: linear-gradient(180deg, rgba(56, 189, 248, 0.07), transparent);
-}
 html[data-color-theme="arctic"] .hc-vote-yes:hover,
 html[data-color-theme="arctic"] .hc-vote-yes.chosen {
   background: rgba(56, 189, 248, 0.16);
@@ -1487,19 +1476,7 @@ html[data-color-theme="arctic"] .hc-vote-no:hover,
 html[data-color-theme="arctic"] .hc-vote-no.chosen {
   background: rgba(56, 189, 248, 0.16);
 }
-html[data-color-theme="arctic"] .hc-poll-bar {
-  background: rgba(56, 189, 248, 0.4);
-}
-html[data-color-theme="arctic"] .home-chat-admin {
-  background: rgba(56, 189, 248, 0.06);
-}
 html[data-color-theme="arctic"] .hc-admin-btn-go {
-  color: #070d18;
-}
-html[data-color-theme="arctic"] .hc-msg-host {
-  color: #070d18;
-}
-html[data-color-theme="arctic"] .home-chat-send {
   color: #070d18;
 }
 html[data-color-theme="arctic"] .onboard-hint.error {
@@ -1510,10 +1487,6 @@ html[data-color-theme="arctic"] .onboard-preview {
 }
 html[data-color-theme="arctic"] .onboard-continue {
   color: #070d18;
-}
-html[data-color-theme="arctic"] body.maintenance-on .home-chat-maint {
-  background: linear-gradient(180deg, rgba(56, 189, 248, 0.1), transparent);
-  color: rgba(186, 220, 240, 0.82);
 }
 @keyframes go-win-glow-arctic {
   0%, 100% {
@@ -1622,10 +1595,6 @@ html[data-color-theme="crimson"] .admin-overlay {
   --a-red: #ef4444;
   --a-red-hi: #fca5a5;
   --a-red-bg: rgba(239, 68, 68, 0.14);
-}
-html[data-color-theme="crimson"] .home-chat {
-  --hc-yes: var(--accent);
-  --hc-no: var(--accent-dim);
 }
 html[data-color-theme="crimson"],
 html[data-color-theme="crimson"] body {
@@ -2916,13 +2885,6 @@ html[data-color-theme="crimson"] .tut-icon {
 html[data-color-theme="crimson"] .tut-btn-primary {
   color: #0a0507;
 }
-html[data-color-theme="crimson"] .home-chat {
-  --hc-yes: #ef4444;
-  --hc-no: #ef4444;
-}
-html[data-color-theme="crimson"] .home-chat-head {
-  background: linear-gradient(180deg, rgba(239, 68, 68, 0.07), transparent);
-}
 html[data-color-theme="crimson"] .hc-vote-yes:hover,
 html[data-color-theme="crimson"] .hc-vote-yes.chosen {
   background: rgba(239, 68, 68, 0.16);
@@ -2931,19 +2893,7 @@ html[data-color-theme="crimson"] .hc-vote-no:hover,
 html[data-color-theme="crimson"] .hc-vote-no.chosen {
   background: rgba(239, 68, 68, 0.16);
 }
-html[data-color-theme="crimson"] .hc-poll-bar {
-  background: rgba(239, 68, 68, 0.4);
-}
-html[data-color-theme="crimson"] .home-chat-admin {
-  background: rgba(239, 68, 68, 0.06);
-}
 html[data-color-theme="crimson"] .hc-admin-btn-go {
-  color: #0a0507;
-}
-html[data-color-theme="crimson"] .hc-msg-host {
-  color: #0a0507;
-}
-html[data-color-theme="crimson"] .home-chat-send {
   color: #0a0507;
 }
 html[data-color-theme="crimson"] .onboard-hint.error {
@@ -2954,10 +2904,6 @@ html[data-color-theme="crimson"] .onboard-preview {
 }
 html[data-color-theme="crimson"] .onboard-continue {
   color: #0a0507;
-}
-html[data-color-theme="crimson"] body.maintenance-on .home-chat-maint {
-  background: linear-gradient(180deg, rgba(239, 68, 68, 0.1), transparent);
-  color: rgba(232, 196, 196, 0.82);
 }
 @keyframes go-win-glow-crimson {
   0%, 100% {
@@ -3066,10 +3012,6 @@ html[data-color-theme="emerald"] .admin-overlay {
   --a-red: #10b981;
   --a-red-hi: #6ee7b7;
   --a-red-bg: rgba(16, 185, 129, 0.14);
-}
-html[data-color-theme="emerald"] .home-chat {
-  --hc-yes: var(--accent);
-  --hc-no: var(--accent-dim);
 }
 html[data-color-theme="emerald"],
 html[data-color-theme="emerald"] body {
@@ -4360,13 +4302,6 @@ html[data-color-theme="emerald"] .tut-icon {
 html[data-color-theme="emerald"] .tut-btn-primary {
   color: #050e0a;
 }
-html[data-color-theme="emerald"] .home-chat {
-  --hc-yes: #10b981;
-  --hc-no: #10b981;
-}
-html[data-color-theme="emerald"] .home-chat-head {
-  background: linear-gradient(180deg, rgba(16, 185, 129, 0.07), transparent);
-}
 html[data-color-theme="emerald"] .hc-vote-yes:hover,
 html[data-color-theme="emerald"] .hc-vote-yes.chosen {
   background: rgba(16, 185, 129, 0.16);
@@ -4375,19 +4310,7 @@ html[data-color-theme="emerald"] .hc-vote-no:hover,
 html[data-color-theme="emerald"] .hc-vote-no.chosen {
   background: rgba(16, 185, 129, 0.16);
 }
-html[data-color-theme="emerald"] .hc-poll-bar {
-  background: rgba(16, 185, 129, 0.4);
-}
-html[data-color-theme="emerald"] .home-chat-admin {
-  background: rgba(16, 185, 129, 0.06);
-}
 html[data-color-theme="emerald"] .hc-admin-btn-go {
-  color: #050e0a;
-}
-html[data-color-theme="emerald"] .hc-msg-host {
-  color: #050e0a;
-}
-html[data-color-theme="emerald"] .home-chat-send {
   color: #050e0a;
 }
 html[data-color-theme="emerald"] .onboard-hint.error {
@@ -4398,10 +4321,6 @@ html[data-color-theme="emerald"] .onboard-preview {
 }
 html[data-color-theme="emerald"] .onboard-continue {
   color: #050e0a;
-}
-html[data-color-theme="emerald"] body.maintenance-on .home-chat-maint {
-  background: linear-gradient(180deg, rgba(16, 185, 129, 0.1), transparent);
-  color: rgba(167, 224, 204, 0.82);
 }
 @keyframes go-win-glow-emerald {
   0%, 100% {
@@ -4510,10 +4429,6 @@ html[data-color-theme="amber"] .admin-overlay {
   --a-red: #f59e0b;
   --a-red-hi: #fcd34d;
   --a-red-bg: rgba(245, 158, 11, 0.14);
-}
-html[data-color-theme="amber"] .home-chat {
-  --hc-yes: var(--accent);
-  --hc-no: var(--accent-dim);
 }
 html[data-color-theme="amber"],
 html[data-color-theme="amber"] body {
@@ -5804,13 +5719,6 @@ html[data-color-theme="amber"] .tut-icon {
 html[data-color-theme="amber"] .tut-btn-primary {
   color: #0c0a08;
 }
-html[data-color-theme="amber"] .home-chat {
-  --hc-yes: #f59e0b;
-  --hc-no: #f59e0b;
-}
-html[data-color-theme="amber"] .home-chat-head {
-  background: linear-gradient(180deg, rgba(245, 158, 11, 0.07), transparent);
-}
 html[data-color-theme="amber"] .hc-vote-yes:hover,
 html[data-color-theme="amber"] .hc-vote-yes.chosen {
   background: rgba(245, 158, 11, 0.16);
@@ -5819,19 +5727,7 @@ html[data-color-theme="amber"] .hc-vote-no:hover,
 html[data-color-theme="amber"] .hc-vote-no.chosen {
   background: rgba(245, 158, 11, 0.16);
 }
-html[data-color-theme="amber"] .hc-poll-bar {
-  background: rgba(245, 158, 11, 0.4);
-}
-html[data-color-theme="amber"] .home-chat-admin {
-  background: rgba(245, 158, 11, 0.06);
-}
 html[data-color-theme="amber"] .hc-admin-btn-go {
-  color: #0c0a08;
-}
-html[data-color-theme="amber"] .hc-msg-host {
-  color: #0c0a08;
-}
-html[data-color-theme="amber"] .home-chat-send {
   color: #0c0a08;
 }
 html[data-color-theme="amber"] .onboard-hint.error {
@@ -5842,10 +5738,6 @@ html[data-color-theme="amber"] .onboard-preview {
 }
 html[data-color-theme="amber"] .onboard-continue {
   color: #0c0a08;
-}
-html[data-color-theme="amber"] body.maintenance-on .home-chat-maint {
-  background: linear-gradient(180deg, rgba(245, 158, 11, 0.1), transparent);
-  color: rgba(232, 210, 170, 0.82);
 }
 @keyframes go-win-glow-amber {
   0%, 100% {

@@ -4,9 +4,9 @@
 const STORAGE_KEY = "gulag_color_theme";
 
 export const COLOR_THEMES = [
+  { id: "crimson", name: "Crimson", swatch: "#ef4444" },
   { id: "original", name: "Original", swatch: "#e1343f" },
   { id: "arctic", name: "Arctic Ice", swatch: "#38bdf8" },
-  { id: "crimson", name: "Crimson", swatch: "#ef4444" },
   { id: "emerald", name: "Emerald Ops", swatch: "#10b981" },
   { id: "amber", name: "Amber Gold", swatch: "#f59e0b" },
 ];
@@ -20,11 +20,11 @@ export function readSavedColorTheme() {
   } catch {
     /* private mode / blocked storage */
   }
-  return "original";
+  return "crimson";
 }
 
 export function applyColorTheme(id) {
-  const theme = THEME_IDS.has(id) ? id : "original";
+  const theme = THEME_IDS.has(id) ? id : "crimson";
   document.documentElement.setAttribute("data-color-theme", theme);
   try {
     localStorage.setItem(STORAGE_KEY, theme);

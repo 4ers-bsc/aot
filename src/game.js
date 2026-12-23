@@ -2262,6 +2262,8 @@ export function createArenaGame(options) {
     if (def.dead) return;
     def.hp = Math.max(0, def.hp - dmg);
     def.hurt = 0.18;
+    if (bySelf && def !== player) demoDamage += dmg;
+    showHitFeedback(def, dmg, bySelf);
     if (def.hp <= 0) {
       killFighter(def);
       // Shadow-ledger (Option A): when the LOCAL player lands a lethal blow on a
@@ -2272,6 +2274,292 @@ export function createArenaGame(options) {
       }
     }
     if (def === player && foeMode === "net") emitState();
+  }
+
+  // -- Combat feel ----------------------------------------------------------
+  let demoDamage = 0;
+  let demoStartedAt = 0;
+  let camShake = 0;
+  let dashCd = 0;
+  let dashLeft = 0;
+  let dashDx = 0;
+  let dashDz = 0;
+  let globalFireCd = 0;
+  const weaponCds = { frag: 0, sword: 0, pistol: 0, sniper: 0 };
+  const recentHits = []; // { t, dmg } rolling 1s window for the 50 DPS cap
+  const hitBursts = [];
+  const dashTrails = [];
+  let audioCtx = null;
+  const DASH_CD = 3.5;
+  const DASH_TIME = 0.16;
+  const DASH_DIST = 7.2;
+  const GLOBAL_FIRE_GAP = 0.25; // 4 hits/sec ceiling
+  const ZONE_TICK = 4; // HP per second; small enough for PvP death confirm
+  let zoneRadius = MAP_HALF;
+  let zoneActive = false;
+  let zoneAcc = 0;
+
+  function weaponCdLeft(id) {
+    return id === "frag" ? fragCd : (weaponCds[id] || 0);
+  }
+  function recentDps() {
+    const now = performance.now();
+    while (recentHits.length && now - recentHits[0].t > 1000) recentHits.shift();
+    return recentHits.reduce((s, h) => s + h.dmg, 0);
+  }
+  function canCommitAttack(w, nextDmg) {
+    if (!w) return false;
+    if (weaponCdLeft(w.id) > 0 || globalFireCd > 0) return false;
+    if (recentDps() + nextDmg > 50) return false;
+    return true;
+  }
+  function markAttack(w, dmg) {
+    if (w.id === "frag") fragCd = w.cd;
+    else weaponCds[w.id] = w.cd;
+    player.cdTimer = w.cd;
+    globalFireCd = GLOBAL_FIRE_GAP;
+    recentHits.push({ t: performance.now(), dmg: Math.max(0, dmg || 0) });
+  }
+
+  function ensureAudio() {
+    if (!settings.sound) return null;
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return null;
+      if (!audioCtx) audioCtx = new Ctx();
+      if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+      return audioCtx;
+    } catch {
+      return null;
+    }
+  }
+  function tone(freq, dur, type, gain) {
+    const ctx = ensureAudio();
+    if (!ctx) return;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = type;
+    osc.frequency.value = freq;
+    g.gain.setValueAtTime(gain, ctx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + dur);
+    osc.connect(g);
+    g.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + dur);
+  }
+  function playHitConfirm() { tone(880, 0.06, "square", 0.045); }
+  function playElimChime() {
+    tone(523, 0.12, "triangle", 0.06);
+    setTimeout(() => tone(784, 0.16, "triangle", 0.05), 90);
+  }
+
+  function flashFighter(f) {
+    if (!f?.group) return;
+    f.group.traverse((obj) => {
+      const mat = obj.material;
+      if (!mat || !mat.emissive) return;
+      if (mat.userData._flashSaved == null) {
+        mat.userData._flashSaved = mat.emissive.getHex();
+        mat.userData._flashInt = mat.emissiveIntensity ?? 1;
+      }
+      mat.emissive.setHex(0xfff2f2);
+      mat.emissiveIntensity = 1.4;
+    });
+    f.flashUntil = performance.now() + 120;
+  }
+  function restoreFlash(f) {
+    if (!f?.flashUntil || performance.now() < f.flashUntil) return;
+    f.flashUntil = 0;
+    f.group.traverse((obj) => {
+      const mat = obj.material;
+      if (!mat || mat.userData._flashSaved == null) return;
+      mat.emissive.setHex(mat.userData._flashSaved);
+      mat.emissiveIntensity = mat.userData._flashInt ?? 1;
+      mat.userData._flashSaved = null;
+    });
+  }
+  function spawnDamageNumber(f, dmg) {
+    if (!viewIsGame || !hudRoot) return;
+    const el = document.createElement("div");
+    el.className = "dmg-float game-ui";
+    el.textContent = String(Math.round(dmg));
+    hudRoot.appendChild(el);
+    const born = performance.now();
+    const tick = () => {
+      const age = (performance.now() - born) / 700;
+      if (age >= 1 || !f.group) { el.remove(); return; }
+      const rect = mount.getBoundingClientRect();
+      _bv.set(f.group.position.x, 3.4 * CHAR_SCALE + age * 1.2, f.group.position.z).project(camera);
+      el.style.left = (rect.left + (_bv.x * 0.5 + 0.5) * rect.width) + "px";
+      el.style.top = (rect.top + (-_bv.y * 0.5 + 0.5) * rect.height) + "px";
+      el.style.opacity = String(1 - age);
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }
+  function spawnHitBurst(x, z, heavy) {
+    const n = heavy ? 14 : 8;
+    const geo = new THREE.BufferGeometry();
+    const pos = new Float32Array(n * 3);
+    const vel = [];
+    for (let i = 0; i < n; i++) {
+      pos[i * 3] = x; pos[i * 3 + 1] = 1.2; pos[i * 3 + 2] = z;
+      vel.push({
+        x: (Math.random() - 0.5) * (heavy ? 8 : 5),
+        y: 1.5 + Math.random() * 3,
+        z: (Math.random() - 0.5) * (heavy ? 8 : 5),
+      });
+    }
+    geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    const mat = new THREE.PointsMaterial({ color: heavy ? 0xff5533 : 0xffe6a8, size: heavy ? 0.28 : 0.18, transparent: true, opacity: 0.95 });
+    const pts = new THREE.Points(geo, mat);
+    scene.add(pts);
+    hitBursts.push({ pts, vel, t: 0, life: heavy ? 0.38 : 0.26 });
+  }
+  function showHitFeedback(def, dmg, bySelf) {
+    if (!viewIsGame || dmg <= 0) return;
+    flashFighter(def);
+    spawnDamageNumber(def, dmg);
+    spawnHitBurst(def.group.position.x, def.group.position.z, dmg >= 20);
+    if (dmg >= 20 || dmg >= 18) camShake = Math.max(camShake, dmg >= 22 ? 0.28 : 0.16);
+    if (bySelf) playHitConfirm();
+    if (def.hp <= 0) playElimChime();
+  }
+  function updateHitBursts(dt) {
+    for (let i = hitBursts.length - 1; i >= 0; i--) {
+      const b = hitBursts[i];
+      b.t += dt;
+      const arr = b.pts.geometry.attributes.position;
+      for (let k = 0; k < b.vel.length; k++) {
+        arr.array[k * 3] += b.vel[k].x * dt;
+        arr.array[k * 3 + 1] += b.vel[k].y * dt;
+        arr.array[k * 3 + 2] += b.vel[k].z * dt;
+        b.vel[k].y -= 9 * dt;
+      }
+      arr.needsUpdate = true;
+      b.pts.material.opacity = Math.max(0, 1 - b.t / b.life);
+      if (b.t >= b.life) {
+        scene.remove(b.pts);
+        b.pts.geometry.dispose();
+        b.pts.material.dispose();
+        hitBursts.splice(i, 1);
+      }
+    }
+    restoreFlash(player);
+    foeList().forEach(restoreFlash);
+  }
+
+  function dashDirection() {
+    camera.updateMatrixWorld(false);
+    _wasdR.setFromMatrixColumn(camera.matrixWorld, 0); _wasdR.y = 0; _wasdR.normalize();
+    _wasdF.setFromMatrixColumn(camera.matrixWorld, 1); _wasdF.y = 0; _wasdF.normalize();
+    let mdx = 0, mdz = 0;
+    if (wasd.w) { mdx += _wasdF.x; mdz += _wasdF.z; }
+    if (wasd.s) { mdx -= _wasdF.x; mdz -= _wasdF.z; }
+    if (wasd.a) { mdx -= _wasdR.x; mdz -= _wasdR.z; }
+    if (wasd.d) { mdx += _wasdR.x; mdz += _wasdR.z; }
+    const len = Math.hypot(mdx, mdz);
+    if (len > 0.01) return { x: mdx / len, z: mdz / len };
+    return { x: Math.sin(player.facing), z: Math.cos(player.facing) };
+  }
+  function tryDash() {
+    if (!controllable || player.dead || dashCd > 0 || dashLeft > 0) return;
+    const dir = dashDirection();
+    dashDx = dir.x; dashDz = dir.z;
+    dashLeft = DASH_TIME;
+    dashCd = DASH_CD;
+    player.facing = Math.atan2(dashDx, dashDz);
+    player.attackTarget = null;
+    spawnDashTrail();
+  }
+  function spawnDashTrail() {
+    const mesh = new THREE.Mesh(
+      new THREE.RingGeometry(0.35, 0.7, 16),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.7, side: THREE.DoubleSide })
+    );
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.set(player.group.position.x, 0.08, player.group.position.z);
+    scene.add(mesh);
+    dashTrails.push({ mesh, t: 0 });
+  }
+  function updateDash(dt) {
+    if (dashCd > 0) dashCd = Math.max(0, dashCd - dt);
+    if (dashLeft > 0) {
+      const step = (DASH_DIST / DASH_TIME) * dt;
+      const lim = MAP_HALF - 0.5;
+      const nx = Math.max(-lim, Math.min(lim, player.group.position.x + dashDx * step));
+      const nz = Math.max(-lim, Math.min(lim, player.group.position.z + dashDz * step));
+      if (!collidesSolid(nx, nz, BODY_R) && !collidesFish(nx, nz, BODY_R)) {
+        player.group.position.x = nx;
+        player.group.position.z = nz;
+      }
+      dashLeft -= dt;
+      if (dashLeft <= 0) dashLeft = 0;
+      if (Math.random() < 0.45) spawnDashTrail();
+    }
+    for (let i = dashTrails.length - 1; i >= 0; i--) {
+      const tr = dashTrails[i];
+      tr.t += dt;
+      tr.mesh.material.opacity = Math.max(0, 0.7 * (1 - tr.t / 0.28));
+      tr.mesh.scale.setScalar(1 + tr.t * 2.2);
+      if (tr.t >= 0.28) {
+        scene.remove(tr.mesh);
+        tr.mesh.geometry.dispose();
+        tr.mesh.material.dispose();
+        dashTrails.splice(i, 1);
+      }
+    }
+    if (dashPill) {
+      const ready = dashCd <= 0;
+      dashPill.classList.toggle("ready", ready);
+      dashPill.textContent = ready ? "DASH" : `DASH ${dashCd.toFixed(1)}s`;
+    }
+  }
+
+  const zoneRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.96, 1.0, 96),
+    new THREE.MeshBasicMaterial({ color: 0xff3355, transparent: true, opacity: 0.9, side: THREE.DoubleSide })
+  );
+  zoneRing.rotation.x = -Math.PI / 2;
+  zoneRing.position.y = 0.12;
+  zoneRing.visible = false;
+  scene.add(zoneRing);
+
+  function zoneWindow() {
+    if (foeMode === "net") {
+      const left = matchSecsLeft();
+      if (!matchTimerOn || left > 120) return null;
+      return { t: 1 - left / 120, start: MAP_HALF * 0.92, end: 9 };
+    }
+    if (foeMode === "ai" && viewIsGame && demoStartedAt) {
+      const elapsed = (Date.now() - demoStartedAt) / 1000;
+      if (elapsed < 35) return null;
+      return { t: Math.min(1, (elapsed - 35) / 55), start: MAP_HALF * 0.92, end: 9 };
+    }
+    return null;
+  }
+  function updateDangerZone(dt) {
+    const win = zoneWindow();
+    zoneActive = !!win && matchPhase === "active" && !resultSent;
+    zoneRing.visible = zoneActive && viewIsGame;
+    if (!zoneActive) {
+      if (zoneWarn) zoneWarn.classList.add("hidden");
+      return;
+    }
+    zoneRadius = win.start + (win.end - win.start) * win.t;
+    zoneRing.scale.setScalar(zoneRadius);
+    const outside = Math.hypot(player.group.position.x, player.group.position.z) > zoneRadius;
+    if (zoneWarn) zoneWarn.classList.toggle("hidden", !outside || player.dead || settings.hideHud);
+    zoneAcc += dt;
+    if (zoneAcc < 1) return;
+    zoneAcc = 0;
+    const hurt = (f) => {
+      if (!f || f.dead || !f.connected) return;
+      if (Math.hypot(f.group.position.x, f.group.position.z) <= zoneRadius) return;
+      applyDamage(f, ZONE_TICK, false);
+    };
+    hurt(player);
+    foeList().forEach(hurt);
   }
   // `impact` is an { x, z } point where the shot is stopped by a solid before it
   // can reach `def`. When given, the bullet flies to that point and deals no
@@ -2329,7 +2617,7 @@ export function createArenaGame(options) {
     );
     mesh.position.set(sx, 1.3, sz);
     scene.add(mesh);
-    grenades.push({ mesh, sx, sz, tx, tz, elapsed: 0, duration, phase: "flying", fuseTimer: 0, dmg, deal: att === player });
+    grenades.push({ mesh, att, sx, sz, tx, tz, elapsed: 0, duration, phase: "flying", fuseTimer: 0, dmg, deal: att === player });
   }
   function updateGrenades(dt) {
     for (let i = grenades.length - 1; i >= 0; i--) {
@@ -2349,12 +2637,14 @@ export function createArenaGame(options) {
         if (g.fuseTimer >= 1.0) {
           // AOE explosion
           playSfx("frag");
+          camShake = Math.max(camShake, 0.32);
+          spawnHitBurst(g.tx, g.tz, true);
           const blastR = WEAPONS.frag.blastRadius;
           const allFighters = [player, ...foeList()];
           for (const f of allFighters) {
             if (f.dead || !f.connected) continue;
-            if (f === player && g.deal) continue; // player doesn't self-damage
-            if (f !== player && !g.deal) continue; // AI grenade only hits player
+            if (f === g.att) continue; // thrower doesn't self-damage
+            if (foeMode === "net" && f !== player && !g.deal) continue; // PvP: remote grenade only hits local player here; others resolve on their clients
             const d = Math.hypot(f.group.position.x - g.tx, f.group.position.z - g.tz);
             if (d <= blastR) {
               const dmg = Math.max(1, Math.round(g.dmg * (1 - d / blastR)));
@@ -2398,9 +2688,11 @@ export function createArenaGame(options) {
   // Returns true once the attack is committed (cooldown started), so the
   // caller can stop after a single strike rather than auto-repeating.
   function playerAttack(def) {
-    if (player.cdTimer > 0 || def.dead || player.hp <= 0) return false;
+    if (def.dead || player.hp <= 0) return false;
     const w = player.weapon;
-    player.cdTimer = w.cd;
+    const preview = Math.max(1, Math.round(w.atk + w.atkVar));
+    if (!canCommitAttack(w, preview)) return false;
+    markAttack(w, preview);
     player.atkAnim = 0.32;
     // Melee swing sound fires on commit (ranged shots are voiced in fireBullet).
     if (!w.ranged && !w.isGrenade) playSfx("melee");
@@ -2463,6 +2755,8 @@ export function createArenaGame(options) {
     f.group.rotation.z = Math.min(Math.PI / 2, f.group.rotation.z + dt * 5);
     f.group.position.y = Math.max(-0.5, f.group.position.y - dt * 0.7);
     if (foeMode === "net") return; // no respawns in PvP
+    // Demo matches are last-one-standing: no mid-fight respawns.
+    if (viewIsGame && matchPhase === "active") return;
     f.deadTimer -= dt;
     if (f.deadTimer <= 0) respawn(f);
   }
@@ -2497,12 +2791,18 @@ export function createArenaGame(options) {
     const p = player;
     if (p.dead) { handleDead(p, dt); return; }
     if (p.cdTimer > 0) p.cdTimer -= dt;
+    if (globalFireCd > 0) globalFireCd = Math.max(0, globalFireCd - dt);
+    for (const id of Object.keys(weaponCds)) {
+      if (weaponCds[id] > 0) weaponCds[id] = Math.max(0, weaponCds[id] - dt);
+    }
+    p.cdTimer = weaponCdLeft(p.weapon?.id);
     if (p.atkAnim > 0) p.atkAnim -= dt;
     regen(p, dt);
     p.moving = false;
     if (!controllable) return;
-    // Melee or ranged: close to weapon range, then face the target and fire.
-    // Sniper requires holding still for chargeTime before the shot is released.
+    if (dashLeft > 0) return;
+    // Hold / lock-on: keep swinging or firing while the target stays locked.
+    // Sniper still requires holding still for chargeTime before the shot.
     if (p.attackTarget && !p.attackTarget.dead && p.attackTarget.connected) {
       const e = p.attackTarget;
       const dx = e.group.position.x - p.group.position.x, dz = e.group.position.z - p.group.position.z;
@@ -2513,17 +2813,16 @@ export function createArenaGame(options) {
       } else {
         p.facing = Math.atan2(dx, dz);
         const ct = p.weapon.chargeTime ?? 0;
-        if (ct > 0 && p.cdTimer <= 0) {
-          // Sniper: stand still, hold aim pose, then fire after chargeTime.
+        if (ct > 0 && weaponCdLeft(p.weapon.id) <= 0) {
           p.chargeTimer += dt;
           p.atkAnim = Math.max(p.atkAnim, 0.1);
           if (p.chargeTimer >= ct) {
             p.chargeTimer = 0;
-            if (playerAttack(e)) p.attackTarget = null;
+            playerAttack(e);
           }
-        } else {
+        } else if (ct <= 0) {
           p.chargeTimer = 0;
-          if (playerAttack(e)) p.attackTarget = null;
+          playerAttack(e);
         }
       }
     } else {
@@ -2554,6 +2853,37 @@ export function createArenaGame(options) {
       }
     }
   }
+  function nearestAiTarget(e) {
+    let best = null, bestD = Infinity;
+    const consider = (f) => {
+      if (!f || f === e || f.dead || !f.connected) return;
+      const d = Math.hypot(f.group.position.x - e.group.position.x, f.group.position.z - e.group.position.z);
+      if (d < bestD) { bestD = d; best = f; }
+    };
+    consider(player);
+    if (viewIsGame && matchPhase === "active") aiRaiders.forEach(consider);
+    return best;
+  }
+  function aiAttackTarget(e, target) {
+    if (!target || e.cdTimer > 0 || target.dead || e.hp <= 0) return;
+    const w = e.weapon;
+    e.cdTimer = w.cd;
+    e.atkAnim = 0.32;
+    if (!w.ranged && !w.isGrenade) playSfx("melee");
+    if (losBlocked(e.group.position.x, e.group.position.z, target.group.position.x, target.group.position.z)) {
+      if (w.ranged) {
+        const impact = rayBlockHit(e.group.position.x, e.group.position.z, target.group.position.x, target.group.position.z)
+          || { x: target.group.position.x, z: target.group.position.z };
+        fireBullet(e, target, 0, false, w, impact);
+      }
+      return;
+    }
+    let dmg = Math.max(1, Math.round(w.atk + (Math.random() * 2 - 1) * w.atkVar));
+    if (!w.ranged) dmg = Math.max(1, Math.round(dmg * AI_MELEE_MULT));
+    if (inRiver(e.group.position.x, e.group.position.z)) dmg = Math.max(1, Math.round(dmg * RIVER_ATK));
+    if (w.ranged) fireBullet(e, target, dmg, true, w);
+    else applyDamage(target, dmg);
+  }
   function updateAi(dt) {
     for (const e of aiRaiders) {
       if (e.dead) { handleDead(e, dt); continue; }
@@ -2561,8 +2891,10 @@ export function createArenaGame(options) {
       if (e.atkAnim > 0) e.atkAnim -= dt;
       e.moving = false;
       regen(e, dt);
-      if (player.dead || !controllable) { e.chargeTimer = 0; continue; }
-      const dx = player.group.position.x - e.group.position.x, dz = player.group.position.z - e.group.position.z;
+      if (!controllable && !(viewIsGame && matchPhase === "active")) { e.chargeTimer = 0; continue; }
+      const target = nearestAiTarget(e);
+      if (!target) { e.chargeTimer = 0; continue; }
+      const dx = target.group.position.x - e.group.position.x, dz = target.group.position.z - e.group.position.z;
       const dist = Math.hypot(dx, dz);
       e.facing = Math.atan2(dx, dz);
       // Hold distance is weapon-aware so the mixed roster all engages correctly:
@@ -2576,7 +2908,7 @@ export function createArenaGame(options) {
         // Too far to plant a reliable shot: chase the player down. moveStep
         // handles steering around trees, logs and the river on the way in.
         e.chargeTimer = 0;
-        moveStep(e, player.group.position.x, player.group.position.z, dt);
+        moveStep(e, target.group.position.x, target.group.position.z, dt);
       } else if (dist <= e.weapon.range) {
         // Within preferred combat distance and in range: plant, face them, and
         // fire — mirroring the player's sniper mechanic of holding the aim pose
@@ -2586,10 +2918,10 @@ export function createArenaGame(options) {
           if (e.cdTimer <= 0) {
             e.chargeTimer += dt;
             e.atkAnim = Math.max(e.atkAnim, 0.1); // hold the aim pose while charging
-            if (e.chargeTimer >= ct) { e.chargeTimer = 0; aiAttackOne(e); }
+            if (e.chargeTimer >= ct) { e.chargeTimer = 0; aiAttackTarget(e, target); }
           }
         } else {
-          aiAttackOne(e);
+          aiAttackTarget(e, target);
         }
       } else {
         e.chargeTimer = 0;
@@ -2672,7 +3004,6 @@ export function createArenaGame(options) {
     if (foe) {
       if (player.weapon.isGrenade) {
         // Frag equipped — throw grenade to foe's feet instead of pursuing
-        if (fragCd > 0) return;
         const tx = foe.group.position.x, tz = foe.group.position.z;
         const dist = Math.hypot(tx - player.group.position.x, tz - player.group.position.z);
         if (dist > player.weapon.range) {
@@ -2682,7 +3013,8 @@ export function createArenaGame(options) {
           return;
         }
         const dmg = Math.max(1, Math.round(player.weapon.atk + (Math.random() * 2 - 1) * player.weapon.atkVar));
-        fragCd = WEAPONS.frag.cd;
+        if (!canCommitAttack(WEAPONS.frag, dmg)) return;
+        markAttack(WEAPONS.frag, dmg);
         player.atkAnim = 0.32;
         fireGrenade(player, tx, tz, dmg);
         options.onAttack?.({ fromId: localUserId, targetId: foe.userId, weapon: "frag", dmg, ranged: false, isGrenade: true, tx, tz });
@@ -2702,7 +3034,6 @@ export function createArenaGame(options) {
       const tx = Math.max(-lim, Math.min(lim, (Math.floor(hit.x / TILE) + 0.5) * TILE));
       const tz = Math.max(-lim, Math.min(lim, (Math.floor(hit.z / TILE) + 0.5) * TILE));
       if (player.weapon.isGrenade) {
-        if (fragCd > 0) return;
         const dist = Math.hypot(tx - player.group.position.x, tz - player.group.position.z);
         if (dist > player.weapon.range) {
           player.attackTarget = null;
@@ -2713,7 +3044,8 @@ export function createArenaGame(options) {
           return;
         }
         const dmg = Math.max(1, Math.round(player.weapon.atk + (Math.random() * 2 - 1) * player.weapon.atkVar));
-        fragCd = WEAPONS.frag.cd;
+        if (!canCommitAttack(WEAPONS.frag, dmg)) return;
+        markAttack(WEAPONS.frag, dmg);
         player.atkAnim = 0.32;
         fireGrenade(player, tx, tz, dmg);
         options.onAttack?.({ fromId: localUserId, targetId: null, weapon: "frag", dmg, ranged: false, isGrenade: true, tx, tz });
@@ -2728,6 +3060,7 @@ export function createArenaGame(options) {
     }
   }
   let isDown = false, dragging = false, sx = 0, sy = 0, lx = 0, ly = 0;
+  let pointerHeld = false;
   let hoverFoe = false; // pointer is over a live enemy — drives the crosshair cursor
   const panRight = new THREE.Vector3(), panUp = new THREE.Vector3();
   const canvas = renderer.domElement;
@@ -2765,6 +3098,18 @@ export function createArenaGame(options) {
       return;
     }
     isDown = true; dragging = false; sx = lx = e.clientX; sy = ly = e.clientY;
+    pointerHeld = true;
+    if (controllable && !player.dead && !player.weapon?.isGrenade) {
+      const rect = mount.getBoundingClientRect();
+      pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointer, camera);
+      const foe = pickFoe();
+      if (foe) {
+        player.target = null;
+        player.attackTarget = foe;
+      }
+    }
   }
   function _onPointerMove(e) {
     if (activePointers.has(e.pointerId)) activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -2807,6 +3152,7 @@ export function createArenaGame(options) {
     if (wasPinch) { resumeAfterMultiTouch(); return; } // lifting one finger of a pinch never taps
     if (!isDown) return;
     isDown = false;
+    pointerHeld = false;
     if (dragging) return;
     handleTap(e.clientX, e.clientY);
   }
@@ -2835,7 +3181,7 @@ export function createArenaGame(options) {
 
   // -- HUD (attached reference set) -----------------------------------------
   const hud = buildHud();
-  const { coords, mmCanvas, hotbar, slots, rivalsEl, fpsEl, pingEl, overlay, renderDistBtn, matchTimerEl, matchNoEl, raiderCountCtrl, raiderCountEl, scorePanel, weaponPanel, keysInfoPanel, muteBtn } = hud;
+  const { coords, mmCanvas, hotbar, slots, rivalsEl, fpsEl, pingEl, overlay, renderDistBtn, matchTimerEl, matchNoEl, raiderCountCtrl, raiderCountEl, scorePanel, weaponPanel, keysInfoPanel, muteBtn, dashPill, zoneWarn, root: hudRoot } = hud;
 
   // Top-right menu button: open the app's in-game menu (resume / how to play /
   // settings / leave) rather than jumping straight into settings — on touch
@@ -2886,6 +3232,7 @@ export function createArenaGame(options) {
     else if (n === 2) { player.weapon = WEAPONS.sword;  player.chargeTimer = 0; updateWeaponVis(player); }
     else if (n === 3) { player.weapon = WEAPONS.pistol; player.attackTarget = null; player.chargeTimer = 0; updateWeaponVis(player); }
     else if (n === 4) { player.weapon = WEAPONS.sniper; player.attackTarget = null; player.chargeTimer = 0; updateWeaponVis(player); }
+    player.cdTimer = weaponCdLeft(player.weapon.id);
     renderWeaponPanel(player.weapon);
   }
   slots.forEach((s) => s.addEventListener("click", () => selectSlot(parseInt(s.dataset.slot, 10))));
@@ -2895,6 +3242,10 @@ export function createArenaGame(options) {
     if (e.key === "s" || e.key === "S") { wasd.s = true; e.preventDefault(); }
     if (e.key === "d" || e.key === "D") { wasd.d = true; }
     if (e.key >= "1" && e.key <= "5") selectSlot(parseInt(e.key, 10));
+    if ((e.code === "Space" || e.key === "Shift") && !e.repeat) {
+      e.preventDefault();
+      tryDash();
+    }
     if (e.key === "Tab") {
       e.preventDefault();
       const all = [player, ...foeList()];
@@ -3165,7 +3516,29 @@ export function createArenaGame(options) {
     list.sort((a, b) => b.hp - a.hp);
     return list.map((f, i) => ({ rank: i + 1, ...f }));
   }
+  function demoStats() {
+    return {
+      kills,
+      damage: Math.round(demoDamage),
+      timeMs: demoStartedAt ? Date.now() - demoStartedAt : 0,
+    };
+  }
   function checkResult() {
+    if (foeMode === "ai" && viewIsGame && matchPhase === "active" && !resultSent) {
+      if (player.dead || player.hp <= 0) {
+        resultSent = true;
+        controllable = false;
+        options.onDemoResult?.("loss", buildStandings(), demoStats());
+        return;
+      }
+      const anyAlive = aiRaiders.some((r) => r.connected && !r.dead);
+      if (!anyAlive) {
+        resultSent = true;
+        controllable = false;
+        options.onDemoResult?.("win", buildStandings(), demoStats());
+      }
+      return;
+    }
     if (foeMode !== "net" || matchPhase !== "active" || resultSent) return;
     if (player.hp <= 0) {
       resultSent = true;
@@ -3261,6 +3634,9 @@ export function createArenaGame(options) {
     updateBullets(dt);
     updateGrenades(dt);
     updateExplosions(dt);
+    updateDash(dt);
+    updateHitBursts(dt);
+    updateDangerZone(dt);
 
     // Splash loop while the local player wades through the river.
     setWaterLoop(
@@ -3271,19 +3647,14 @@ export function createArenaGame(options) {
     // Tick frag's independent cooldown
     if (fragCd > 0) fragCd = Math.max(0, fragCd - dt);
 
-    // Cooldown swirl — slot 1 uses fragCd, active slot uses player.cdTimer
+    // Per-slot cooldown sweep — each weapon keeps its own timer.
+    const slotWeapons = [WEAPONS.frag, WEAPONS.sword, WEAPONS.pistol, WEAPONS.sniper];
     slots.forEach((s, i) => {
       const cd = s.querySelector(".slot-cd");
       if (!cd) return;
-      if (i === 0) {
-        cd.style.setProperty("--cd", Math.min(1, Math.max(0, fragCd / WEAPONS.frag.cd)));
-      } else {
-        const isActive = i === activeSlot - 1;
-        const frac = (isActive && player.weapon && player.weapon.cd > 0)
-          ? Math.min(1, Math.max(0, player.cdTimer / player.weapon.cd))
-          : 0;
-        cd.style.setProperty("--cd", frac);
-      }
+      const w = slotWeapons[i];
+      const left = weaponCdLeft(w.id);
+      cd.style.setProperty("--cd", w.cd > 0 ? Math.min(1, Math.max(0, left / w.cd)) : 0);
     });
 
     if (perspective === "player") {
@@ -3301,8 +3672,14 @@ export function createArenaGame(options) {
     }
     camCenter.x = Math.max(-MAP_HALF, Math.min(MAP_HALF, camCenter.x));
     camCenter.z = Math.max(-MAP_HALF, Math.min(MAP_HALF, camCenter.z));
-    camera.position.set(camCenter.x + CAM_OFFSET.x, CAM_OFFSET.y, camCenter.z + CAM_OFFSET.z);
-    camera.lookAt(camCenter.x, 1, camCenter.z);
+    let shakeX = 0, shakeZ = 0;
+    if (camShake > 0) {
+      camShake = Math.max(0, camShake - dt);
+      shakeX = (Math.random() - 0.5) * camShake * 1.6;
+      shakeZ = (Math.random() - 0.5) * camShake * 1.6;
+    }
+    camera.position.set(camCenter.x + CAM_OFFSET.x + shakeX, CAM_OFFSET.y, camCenter.z + CAM_OFFSET.z + shakeZ);
+    camera.lookAt(camCenter.x + shakeX, 1, camCenter.z + shakeZ);
     sun.position.copy(player.group.position).add(_sunOffset);
     sun.target.position.copy(player.group.position);
 
@@ -3470,7 +3847,10 @@ export function createArenaGame(options) {
       while (aiRaiders.length > target) disposeAiRaider(aiRaiders.pop());
       raiderCountEl.textContent = target;
     },
-    setMatchPhase(phase) { matchPhase = phase; },
+    setMatchPhase(phase) {
+      matchPhase = phase;
+      if (phase === "active" && foeMode === "ai" && viewIsGame) demoStartedAt = Date.now();
+    },
     setControllable(on) { controllable = !!on; },
     // endsAtMs anchors the countdown to an absolute wall-clock time (ideally the
     // server's started_at + duration) so it matches the settlement deadline and
@@ -3545,6 +3925,13 @@ export function createArenaGame(options) {
     resetForMatch(matchId, localSeat) {
       resultSent = false;
       matchTimerOn = false; showTimer();
+      demoDamage = 0;
+      demoStartedAt = 0;
+      dashCd = 0; dashLeft = 0; globalFireCd = 0; zoneAcc = 0; camShake = 0;
+      weaponCds.frag = weaponCds.sword = weaponCds.pistol = weaponCds.sniper = 0;
+      recentHits.length = 0;
+      zoneRing.visible = false;
+      if (zoneWarn) zoneWarn.classList.add("hidden");
       // Clear leftover projectiles from a previous match. Bullets are Groups
       // (the old per-mesh dispose calls hit the group, which has no
       // geometry/material, and leaked the children) — and in-flight grenades /
@@ -3777,7 +4164,9 @@ function buildHud() {
   const slots = Array.from(hotbar.querySelectorAll(".slot"));
   const raiderCountCtrl = add('<div class="raider-count-ctrl game-ui hidden"><button class="rc-btn rc-minus">−</button><span class="rc-label"><span class="rc-num">1</span> Raiders</span><button class="rc-btn rc-plus">+</button></div>');
   const raiderCountEl = raiderCountCtrl.querySelector(".rc-num");
-  const scorePanel = add('<div class="score-panel game-ui hidden"></div>');
+    const scorePanel = add('<div class="score-panel game-ui hidden"></div>');
+    const dashPill = add('<div class="dash-pill game-ui ready">DASH</div>');
+    const zoneWarn = add('<div class="zone-warn game-ui hidden">OUTSIDE SAFE ZONE</div>');
   const weaponPanel = add('<div class="wpanel game-ui"></div>');
   const ctrlRows = TOUCH_INPUT
     ? `<div class="ki-row"><span class="ki-key">Tap</span><span class="ki-desc">Move / Attack</span></div>
@@ -3790,6 +4179,7 @@ function buildHud() {
     <div class="ki-row"><span class="ki-key">Scroll</span><span class="ki-desc">Zoom</span></div>
     <div class="ki-row"><span class="ki-key">WASD</span><span class="ki-desc">Move</span></div>
     <div class="ki-row"><span class="ki-key">1–4</span><span class="ki-desc">Select weapon</span></div>
+    <div class="ki-row"><span class="ki-key">Space / Shift</span><span class="ki-desc">Dash</span></div>
     <div class="ki-row"><span class="ki-key">Tab</span><span class="ki-desc">Scoreboard</span></div>
     <div class="ki-row"><span class="ki-key">Esc</span><span class="ki-desc">Leave match</span></div>
     <div class="ki-row"><span class="ki-key">Frag ring</span><span class="ki-desc">Throw range</span></div>`;
@@ -3879,7 +4269,7 @@ function buildHud() {
     });
   }
 
-  return { root, coords, matchTimerEl, matchNoEl, mmCanvas, hotbar, slots, rivalsEl, fpsEl, pingEl, overlay, renderDistBtn, bindSettings, raiderCountCtrl, raiderCountEl, scorePanel, weaponPanel, keysInfoPanel, gearBtn, muteBtn };
+  return { root, coords, matchTimerEl, matchNoEl, mmCanvas, hotbar, slots, rivalsEl, fpsEl, pingEl, overlay, renderDistBtn, bindSettings, raiderCountCtrl, raiderCountEl, scorePanel, weaponPanel, keysInfoPanel, gearBtn, muteBtn, dashPill, zoneWarn };
 }
 
 function clamp(v, min, max) {

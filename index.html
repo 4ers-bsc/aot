@@ -16,7 +16,7 @@
   // the default crimson chrome when another palette is stored.
   (function () {
     var allowed = { original: 1, arctic: 1, crimson: 1, emerald: 1, amber: 1 };
-    var theme = "original";
+    var theme = "crimson";
     try {
       var saved = localStorage.getItem("gulag_color_theme");
       if (saved && allowed[saved]) theme = saved;
@@ -152,14 +152,14 @@
   <!-- Bottom-left UI color palette picker -->
   <div class="color-theme-picker" id="colorThemePicker">
     <div class="color-theme-menu" id="colorThemeMenu" role="listbox" aria-label="Color palettes" hidden>
-      <button class="color-theme-option" type="button" role="option" data-theme="original" aria-selected="true">
+      <button class="color-theme-option" type="button" role="option" data-theme="crimson" aria-selected="true">
+        <span class="color-theme-swatch" style="--swatch:#ef4444"></span>Crimson
+      </button>
+      <button class="color-theme-option" type="button" role="option" data-theme="original" aria-selected="false">
         <span class="color-theme-swatch" style="--swatch:#e1343f"></span>Original
       </button>
       <button class="color-theme-option" type="button" role="option" data-theme="arctic" aria-selected="false">
         <span class="color-theme-swatch" style="--swatch:#38bdf8"></span>Arctic Ice
-      </button>
-      <button class="color-theme-option" type="button" role="option" data-theme="crimson" aria-selected="false">
-        <span class="color-theme-swatch" style="--swatch:#ef4444"></span>Crimson
       </button>
       <button class="color-theme-option" type="button" role="option" data-theme="emerald" aria-selected="false">
         <span class="color-theme-swatch" style="--swatch:#10b981"></span>Emerald Ops
@@ -170,7 +170,7 @@
     </div>
     <button class="color-theme-btn" id="colorThemeBtn" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="colorThemeMenu">
       <span class="color-theme-swatch" aria-hidden="true"></span>
-      <span class="color-theme-name">Original</span>
+      <span class="color-theme-name">Crimson</span>
       <span class="color-theme-chevron" aria-hidden="true"></span>
     </button>
   </div>
