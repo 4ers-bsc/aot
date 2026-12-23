@@ -13,8 +13,10 @@ import { initHomeTutorial } from "./tutorial.js";
 import { initAdmin } from "./admin.js";
 import { initHomeChat } from "./chat.js";
 import { APPEARANCE_PRESETS } from "./appearance.js";
+import { initColorThemes } from "./colorThemes.js";
 
 mountViews();
+initColorThemes();
 initHomeAnimations();
 // First-visit walkthrough — shows once when the home page loads (reveals after
 // the boot splash lifts) and can be permanently dismissed via "Don't show again".

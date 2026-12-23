@@ -10,6 +10,20 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Black+Ops+One&family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=Oswald:wght@400;500;600;700&family=Rajdhani:wght@500;600;700&display=swap" rel="stylesheet" />
 <link rel="stylesheet" href="./src/styles.css" />
+<link rel="stylesheet" href="./src/color-themes.css" />
+<script>
+  // Apply the saved UI palette before first paint so the page never flashes
+  // the default crimson chrome when another palette is stored.
+  (function () {
+    var allowed = { original: 1, arctic: 1, crimson: 1, emerald: 1, amber: 1 };
+    var theme = "original";
+    try {
+      var saved = localStorage.getItem("gulag_color_theme");
+      if (saved && allowed[saved]) theme = saved;
+    } catch (e) {}
+    document.documentElement.setAttribute("data-color-theme", theme);
+  })();
+</script>
 <script>
   // Always land at the top on load — never restore a mid-page scroll position
   // from a previous visit. scrollRestoration covers normal reloads; the
@@ -134,6 +148,32 @@
 
   <!-- Top-left status log -->
   <div class="log-feed" id="logFeed"></div>
+
+  <!-- Bottom-left UI color palette picker -->
+  <div class="color-theme-picker" id="colorThemePicker">
+    <div class="color-theme-menu" id="colorThemeMenu" role="listbox" aria-label="Color palettes" hidden>
+      <button class="color-theme-option" type="button" role="option" data-theme="original" aria-selected="true">
+        <span class="color-theme-swatch" style="--swatch:#e1343f"></span>Original
+      </button>
+      <button class="color-theme-option" type="button" role="option" data-theme="arctic" aria-selected="false">
+        <span class="color-theme-swatch" style="--swatch:#38bdf8"></span>Arctic Ice
+      </button>
+      <button class="color-theme-option" type="button" role="option" data-theme="crimson" aria-selected="false">
+        <span class="color-theme-swatch" style="--swatch:#ef4444"></span>Crimson
+      </button>
+      <button class="color-theme-option" type="button" role="option" data-theme="emerald" aria-selected="false">
+        <span class="color-theme-swatch" style="--swatch:#10b981"></span>Emerald Ops
+      </button>
+      <button class="color-theme-option" type="button" role="option" data-theme="amber" aria-selected="false">
+        <span class="color-theme-swatch" style="--swatch:#f59e0b"></span>Amber Gold
+      </button>
+    </div>
+    <button class="color-theme-btn" id="colorThemeBtn" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="colorThemeMenu">
+      <span class="color-theme-swatch" aria-hidden="true"></span>
+      <span class="color-theme-name">Original</span>
+      <span class="color-theme-chevron" aria-hidden="true"></span>
+    </button>
+  </div>
 
   <script type="module" src="./src/main.js"></script>
 </body>
