@@ -11,7 +11,7 @@ import * as THREE from "three";
 import { escapeHtml } from "./utils.js";
 import { APPEARANCE_PRESETS } from "./appearance.js";
 import { WALL_THEME } from "./wallThemes.js";
-import { getSnowPack, readSnowStyle, warmSnowPacks } from "./snowStyles.js";
+import { getSnowPack, warmSnowPacks } from "./snowStyles.js";
 import { initSfx, setSfxEnabled, playSfx, setWaterLoop } from "./sound.js";
 
 const TILE = 2;
@@ -218,8 +218,10 @@ export function createArenaGame(options) {
 
   // Night-lit yard: dim global fill so the fence beacons and wall floods read,
   // while fighters and shots stay readable in combat.
-  scene.add(new THREE.AmbientLight(0x9aabbe, 0.26));
-  scene.add(new THREE.HemisphereLight(0x7f93ab, 0x1a100c, 0.2));
+  const ambient = new THREE.AmbientLight(0x9aabbe, 0.26);
+  const hemi = new THREE.HemisphereLight(0x7f93ab, 0x1a100c, 0.2);
+  scene.add(ambient);
+  scene.add(hemi);
   const sun = new THREE.DirectionalLight(0xd7e0ec, 0.36);
   sun.castShadow = true;
   sun.shadow.mapSize.set(SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
@@ -257,11 +259,9 @@ export function createArenaGame(options) {
   ground.receiveShadow = true;
   scene.add(ground);
 
-  let snowStyle = readSnowStyle();
   const snowAnisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-  function applySnowStyle(id) {
-    snowStyle = id >= 1 && id <= 4 ? id : 1;
-    const pack = getSnowPack(snowStyle, { lowQuality: LOW_QUALITY, anisotropy: snowAnisotropy });
+  function applySnowStyle() {
+    const pack = getSnowPack({ lowQuality: LOW_QUALITY, anisotropy: snowAnisotropy });
     const mat = ground.material;
     mat.map = pack.albedo;
     mat.bumpMap = pack.bump;
@@ -291,7 +291,7 @@ export function createArenaGame(options) {
     const ctx = canvas.getContext("2d");
     const img = ctx.createImageData(CS, CS);
     const px = img.data;
-    const packed = snowStyle === 3;
+    const packed = false;
     for (let y = 0; y < CS; y++) {
       for (let x = 0; x < CS; x++) {
         const wx = ((x + 0.5) / CS) * MAP_WORLD - MAP_HALF;
@@ -341,9 +341,10 @@ export function createArenaGame(options) {
     );
     snowEdge.rotation.x = -Math.PI / 2;
     snowEdge.position.y = 0.028;
+    snowEdge.userData.arenaKeep = true;
     mapGroup.add(snowEdge);
   }
-  applySnowStyle(snowStyle);
+  applySnowStyle();
   const warm = () => warmSnowPacks({ lowQuality: LOW_QUALITY, anisotropy: snowAnisotropy });
   if (typeof requestIdleCallback === "function") requestIdleCallback(warm, { timeout: 1200 });
   else setTimeout(warm, 400);
@@ -488,6 +489,10 @@ export function createArenaGame(options) {
     // they can be dropped into the merlon gaps at the correct wall height.
   }
 
+  let rampartRoot = null;
+  const fenceLightObjs = [];
+  const wallLightObjs = [];
+
   // -- Arena rampart: the "GULAG" fortress -------------------------------
   // A tall barbed-wire security fence rings the arena edge (dark-steel posts
   // strung with crossed-barb strands, canted inward on top arms), anchored at
@@ -502,6 +507,7 @@ export function createArenaGame(options) {
   // untouched.
   {
     const rampart = new THREE.Group();
+    rampartRoot = rampart;
 
     // ---- Black brick with gold accents (palette from WALL_THEME) ------------
     const darkMat  = new THREE.MeshStandardMaterial({ color: WALL_THEME.stone, emissive: WALL_THEME.stoneEmissive, emissiveIntensity: 0.5, roughness: 0.5, metalness: 0.4 });
@@ -663,6 +669,7 @@ export function createArenaGame(options) {
       const lamp = new THREE.Mesh(beaconGeo, beaconMat);
       lamp.position.set(x, FENCE_H + 0.28, z);
       rampart.add(lamp);
+      fenceLightObjs.push(lamp);
       const glow = new THREE.Sprite(new THREE.SpriteMaterial({
         map: redGlowTex, transparent: true, blending: THREE.AdditiveBlending,
         depthWrite: false, opacity: 0.88,
@@ -670,6 +677,7 @@ export function createArenaGame(options) {
       glow.position.set(x, FENCE_H + 0.28, z);
       glow.scale.set(2.8, 2.8, 1);
       rampart.add(glow);
+      fenceLightObjs.push(glow);
       beaconGlows.push({ sprite: glow, phase });
     };
     const POST_STEP = 7.5;
@@ -692,6 +700,7 @@ export function createArenaGame(options) {
       const rim = new THREE.PointLight(0xff2a22, LOW_QUALITY ? 0.35 : 0.55, 18, 2);
       rim.position.set(x, FENCE_H + 0.4, z);
       rampart.add(rim);
+      fenceLightObjs.push(rim);
     });
 
     const housingMat = new THREE.MeshStandardMaterial({ color: 0x2a2418, roughness: 0.55, metalness: 0.4 });
@@ -705,9 +714,11 @@ export function createArenaGame(options) {
       housing.position.set(x + ix * 0.16, 1.52, z + iz * 0.16);
       housing.rotation.y = Math.atan2(ix, iz);
       rampart.add(housing);
+      wallLightObjs.push(housing);
       const bulb = new THREE.Mesh(bulbGeo, bulbMat);
       bulb.position.set(x + ix * 0.3, 1.46, z + iz * 0.3);
       rampart.add(bulb);
+      wallLightObjs.push(bulb);
       const glow = new THREE.Sprite(new THREE.SpriteMaterial({
         map: amberGlowTex, transparent: true, blending: THREE.AdditiveBlending,
         depthWrite: false, opacity: 0.82,
@@ -715,6 +726,7 @@ export function createArenaGame(options) {
       glow.position.set(x + ix * 0.55, 1.2, z + iz * 0.55);
       glow.scale.set(4.2, 3.2, 1);
       rampart.add(glow);
+      wallLightObjs.push(glow);
     };
     for (let t = -MAP_HALF + 10; t <= MAP_HALF - 10; t += 16) {
       placeSconce(t, -MAP_HALF, 0, 1);
@@ -726,6 +738,7 @@ export function createArenaGame(options) {
       const flood = new THREE.PointLight(0xffb15a, LOW_QUALITY ? 0.7 : 1.15, 22, 2);
       flood.position.set(x, 2.2, z);
       rampart.add(flood);
+      wallLightObjs.push(flood);
     });
 
     // -- Four corner beacon towers: a tall dark shaft banded with gold, GULAG
@@ -1409,6 +1422,7 @@ export function createArenaGame(options) {
       bar: makeBar(cfg.barColor)
     };
     applyBody(f, cfg.style || "1", cfg.palette);
+    setFighterBright(f, visualFlags.brightPlayers);
     return f;
   }
   function updateWeaponVis(f) {
@@ -1422,6 +1436,27 @@ export function createArenaGame(options) {
       mat.color.setHex(palette[key]);
       if (mat.userData.glow) mat.emissive.setHex(palette[key]);
     }));
+    setFighterBright(f, visualFlags.brightPlayers);
+  }
+  function setFighterBright(f, on) {
+    if (!f?.group) return;
+    f.group.traverse((o) => {
+      const mats = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
+      for (const m of mats) {
+        if (!m.emissive) continue;
+        if (m.userData.baseEm == null) {
+          m.userData.baseEm = m.emissive.getHex();
+          m.userData.baseEi = m.emissiveIntensity;
+        }
+        if (on) {
+          m.emissive.copy(m.color);
+          m.emissiveIntensity = Math.max(m.userData.baseEi || 0, 0.5);
+        } else {
+          m.emissive.setHex(m.userData.baseEm);
+          m.emissiveIntensity = m.userData.baseEi;
+        }
+      }
+    });
   }
   // Fully release an Object3D subtree: every descendant's geometry, its
   // material(s) — material ARRAYS included — and any texture those materials
@@ -1450,6 +1485,18 @@ export function createArenaGame(options) {
     f.bar.el.remove();
   }
 
+  const VISUAL_DEFAULTS = {
+    dimming: true,
+    redLights: true,
+    yellowLights: true,
+    brightPlayers: true,
+    brightRiver: true,
+    brightFish: true,
+    snowfall: true,
+    walls: true,
+    props: true,
+  };
+  let visualFlags = { ...VISUAL_DEFAULTS };
   const player = makeFighter({ name: "You", isPlayer: true, palette: theme.player, pos: new THREE.Vector3(-12, 0, 4), hp: 100, weapon: WEAPONS.sword, speed: 6.5, barColor: theme.playerBar });
   // Demo AI raiders (foeMode === "ai"). PvP uses the opponents map instead.
   const aiEnemy = makeFighter({ name: "Raider", palette: theme.enemy, pos: new THREE.Vector3(12, 0, -4), hp: 100, weapon: AI_WEAPON, speed: 4.6, barColor: theme.enemyBar, level: randomAiLevel() });
@@ -1501,6 +1548,7 @@ export function createArenaGame(options) {
   let riverSegments = []; // array of {x,z} waypoints defining the river centre-line
   let riverHalfW = 0;     // half-width of the river for capsule checks
   let riverFish = [];     // swimming fish — meshes live in mapGroup, animated per frame
+  let riverPlane = null;  // blood-red river mesh; kept bright independently of arena dimming
   let riverNebulaMat = null; // void-nebula overlay material on the water (twinkled each frame)
   let riverMotes = null;     // drifting star motes riding the current { geo, dists, speeds, lats, posAt, mat }
 
@@ -1600,6 +1648,7 @@ export function createArenaGame(options) {
     riverSegments = [];
     riverHalfW = 0;
     riverFish = []; // meshes were children of mapGroup — already disposed above
+    riverPlane = null;
     riverNebulaMat = null; // overlay mesh was a mapGroup child — already disposed
     riverMotes = null;     // motes Points was a mapGroup child — already disposed
     snowEdge = null;       // snow-edge overlay lived in mapGroup and was disposed above
@@ -2008,6 +2057,8 @@ export function createArenaGame(options) {
     plane.rotation.x = -Math.PI / 2;
     plane.position.y  = 0.05;
     plane.receiveShadow = false;
+    plane.userData.arenaKeep = true;
+    riverPlane = plane;
     mapGroup.add(plane);
 
     // -- Void-nebula overlay — the same blue as the water above, reimagined as
@@ -2060,6 +2111,7 @@ export function createArenaGame(options) {
       );
       nplane.rotation.x = -Math.PI / 2;
       nplane.position.y = 0.061; // above the water plane (0.05), below the fish (0.09)
+      nplane.userData.arenaKeep = true;
       mapGroup.add(nplane);
       riverNebulaMat = nplane.material;
     }
@@ -2105,8 +2157,11 @@ export function createArenaGame(options) {
     const FISH_COLORS = [0xe8963c, 0xd4a017, 0xf2ce5b];
     const fishCount = 8 + Math.floor(rng() * 4); // 8–11 per river
     for (let i = 0; i < fishCount; i++) {
+      const fishColor = FISH_COLORS[Math.floor(rng() * FISH_COLORS.length)];
       const mat = new THREE.MeshStandardMaterial({
-        color: FISH_COLORS[Math.floor(rng() * FISH_COLORS.length)],
+        color: fishColor,
+        emissive: fishColor,
+        emissiveIntensity: 0.72,
         roughness: 0.55, metalness: 0.35,
       });
       const fishG = new THREE.Group();
@@ -2119,6 +2174,7 @@ export function createArenaGame(options) {
       fishG.add(body, tail);
       fishG.scale.setScalar(PROP_SCALE);
       fishG.position.y = 0.09; // just above the water plane (y = 0.05)
+      fishG.userData.arenaKeep = true;
       mapGroup.add(fishG);
       riverFish.push({
         g: fishG, posAt,
@@ -2153,7 +2209,9 @@ export function createArenaGame(options) {
         size: 0.7 * PROP_SCALE, map: makeFlake(), color: 0x7a0c12,
         transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.85,
       });
-      mapGroup.add(new THREE.Points(geo, mat));
+      const motePts = new THREE.Points(geo, mat);
+      motePts.userData.arenaKeep = true;
+      mapGroup.add(motePts);
       riverMotes = { geo, dists, speeds, lats, posAt, mat };
     }
 
@@ -2191,6 +2249,7 @@ export function createArenaGame(options) {
         placed++;
       }
       reeds.count = placed;
+      reeds.userData.arenaKeep = true;
       mapGroup.add(reeds);
 
       // A few lily pads floating in the calmer water near the banks
@@ -2217,6 +2276,7 @@ export function createArenaGame(options) {
         padCount++;
       }
       pads.count = padCount;
+      pads.userData.arenaKeep = true;
       mapGroup.add(pads);
     }
   }
@@ -2296,6 +2356,7 @@ export function createArenaGame(options) {
     );
     plane.rotation.x = -Math.PI / 2;
     plane.position.y = 0.03;
+    plane.userData.arenaKeep = true;
     mapGroup.add(plane);
   }
   function generateMap(seedStr) {
@@ -2326,6 +2387,7 @@ export function createArenaGame(options) {
     flushDecoBits(); // all queued grass/tuft/flower boxes → one InstancedMesh
     buildBiomeOverlay(rng);
     paintSnowEdges();
+    applyVisualFlags(visualFlags);
   }
   // A free, dry spawn point anywhere on the map.
   // Pass a seeded rng (from makeRng) for deterministic placement across clients.
@@ -2494,6 +2556,7 @@ export function createArenaGame(options) {
   const hitBursts = [];
   const dashTrails = [];
   let audioCtx = null;
+  let pendingSniper = null;
   const DASH_CD = 3.5;
   const DASH_TIME = 0.16;
   const DASH_DIST = 7.2;
@@ -2670,6 +2733,7 @@ export function createArenaGame(options) {
     dashCd = DASH_CD;
     player.facing = Math.atan2(dashDx, dashDz);
     player.attackTarget = null;
+    pendingSniper = null;
     spawnDashTrail();
     if (authoritative) authDashPulse = 4;
   }
@@ -2964,37 +3028,32 @@ export function createArenaGame(options) {
     p.moving = false;
     if (!controllable) return;
     if (dashLeft > 0) return;
-    // Hold / lock-on: keep swinging or firing while the target stays locked.
-    // Sniper still requires holding still for chargeTime before the shot.
-    if (p.attackTarget && !p.attackTarget.dead && p.attackTarget.connected) {
-      const e = p.attackTarget;
-      const dx = e.group.position.x - p.group.position.x, dz = e.group.position.z - p.group.position.z;
-      const dist = Math.hypot(dx, dz);
-      if (dist > p.weapon.range) {
+    // A click on a rival is one attack. Sniper charge finishes that single
+    // click; it does not keep firing while a target stays selected.
+    if (pendingSniper) {
+      const e = pendingSniper;
+      const moving = wasd.w || wasd.a || wasd.s || wasd.d;
+      const dist = Math.hypot(e.group.position.x - p.group.position.x, e.group.position.z - p.group.position.z);
+      if (!e.connected || e.dead || moving || dist > (p.weapon.range ?? 0)) {
+        pendingSniper = null;
         p.chargeTimer = 0;
-        moveStep(p, e.group.position.x, e.group.position.z, dt);
       } else {
-        p.facing = Math.atan2(dx, dz);
-        const ct = p.weapon.chargeTime ?? 0;
-        if (ct > 0 && weaponCdLeft(p.weapon.id) <= 0) {
-          p.chargeTimer += dt;
-          p.atkAnim = Math.max(p.atkAnim, 0.1);
-          if (p.chargeTimer >= ct) {
-            p.chargeTimer = 0;
-            playerAttack(e);
-          }
-        } else if (ct <= 0) {
+        p.facing = Math.atan2(e.group.position.x - p.group.position.x, e.group.position.z - p.group.position.z);
+        p.chargeTimer += dt;
+        p.atkAnim = Math.max(p.atkAnim, 0.1);
+        if (p.chargeTimer >= (p.weapon.chargeTime ?? 0)) {
+          pendingSniper = null;
           p.chargeTimer = 0;
           playerAttack(e);
         }
+        return;
       }
-    } else {
+    }
+    {
       p.attackTarget = null;
       p.chargeTimer = 0;
-      // Clicking an enemy mid-walk should read as "stop and attack": the
-      // strike commits in a single frame (clearing attackTarget), so without
-      // this hold the WASD/move branch resumes on the very next frame and the
-      // swing/shot plays while running. Plant until the attack animation ends.
+      // Plant until the attack animation ends so a click-attack does not
+      // resume walking on the next frame.
       if (p.atkAnim > 0) return;
       const anyWasd = wasd.w || wasd.a || wasd.s || wasd.d;
       if (anyWasd) {
@@ -3189,7 +3248,21 @@ export function createArenaGame(options) {
       if (settings.centerCamera) following = true;
       setMarker(foe.group.position.x, foe.group.position.z, theme.markerAttack[0], theme.markerAttack[1]);
       player.target = null;
-      player.attackTarget = foe; // pursue into range (melee or ranged), then fire
+      player.attackTarget = null;
+      const dx = foe.group.position.x - player.group.position.x;
+      const dz = foe.group.position.z - player.group.position.z;
+      const dist = Math.hypot(dx, dz);
+      player.facing = Math.atan2(dx, dz);
+      if (dist > player.weapon.range) {
+        player.target = new THREE.Vector3(foe.group.position.x, 0, foe.group.position.z);
+        return;
+      }
+      if ((player.weapon.chargeTime ?? 0) > 0) {
+        pendingSniper = foe;
+        player.chargeTimer = 0;
+        return;
+      }
+      playerAttack(foe);
       return;
     }
     const hit = raycaster.ray.intersectPlane(groundPlane, _hit);
@@ -3264,17 +3337,8 @@ export function createArenaGame(options) {
     }
     isDown = true; dragging = false; sx = lx = e.clientX; sy = ly = e.clientY;
     pointerHeld = true;
-    if (controllable && !player.dead && !player.weapon?.isGrenade) {
-      const rect = mount.getBoundingClientRect();
-      pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-      pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-      raycaster.setFromCamera(pointer, camera);
-      const foe = pickFoe();
-      if (foe) {
-        player.target = null;
-        player.attackTarget = foe;
-      }
-    }
+    // Attack happens on tap release, once. Holding a rival does not lock on
+    // or keep firing.
   }
   function _onPointerMove(e) {
     if (activePointers.has(e.pointerId)) activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -3347,6 +3411,22 @@ export function createArenaGame(options) {
   // -- HUD (attached reference set) -----------------------------------------
   const hud = buildHud();
   const { coords, mmCanvas, hotbar, slots, rivalsEl, fpsEl, pingEl, overlay, renderDistBtn, matchTimerEl, matchNoEl, raiderCountCtrl, raiderCountEl, scorePanel, weaponPanel, keysInfoPanel, muteBtn, dashPill, root: hudRoot } = hud;
+  let dashArmed = false;
+  const pressDash = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    tryDash();
+  };
+  dashPill.addEventListener("pointerdown", (e) => {
+    dashArmed = true;
+    pressDash(e);
+  });
+  dashPill.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (dashArmed) { dashArmed = false; return; }
+    tryDash();
+  });
 
   // Top-right menu button: open the app's in-game menu (resume / how to play /
   // settings / leave) rather than jumping straight into settings — on touch
@@ -3393,6 +3473,7 @@ export function createArenaGame(options) {
     activeSlot = n;
     slots.forEach((s) => s.classList.toggle("active", parseInt(s.dataset.slot, 10) === n));
     fragRing.visible = false;
+    pendingSniper = null;
     if (n === 1) { player.weapon = WEAPONS.frag;   player.attackTarget = null; player.chargeTimer = 0; updateWeaponVis(player); fragRing.visible = !player.dead; }
     else if (n === 2) { player.weapon = WEAPONS.sword;  player.chargeTimer = 0; updateWeaponVis(player); }
     else if (n === 3) { player.weapon = WEAPONS.pistol; player.attackTarget = null; player.chargeTimer = 0; updateWeaponVis(player); }
@@ -3618,7 +3699,7 @@ export function createArenaGame(options) {
     scene.background = skyTex;
     applyFog();
     if (name === "game") makeGulagDecal();
-    applySnowStyle(snowStyle);
+    applySnowStyle();
     buildGrid();
     border.material.color.setHex(theme.border);
     if ("game" !== currentMapVariant) {
@@ -3890,7 +3971,7 @@ export function createArenaGame(options) {
     updateBar(player);
     aiRaiders.forEach((r) => updateBar(r));
     opponents.forEach((o) => updateBar(o));
-    setCursor(controllable && !player.dead && (hoverFoe || (player.attackTarget && !player.attackTarget.dead) || player.atkAnim > 0));
+    setCursor(controllable && !player.dead && (hoverFoe || player.atkAnim > 0 || !!pendingSniper));
 
     if (settings.fps) {
       fpsFrames++;
@@ -3975,6 +4056,44 @@ export function createArenaGame(options) {
   snowEdgeReady = true;
   paintSnowEdges();
 
+  function applyVisualFlags(next) {
+    visualFlags = { ...VISUAL_DEFAULTS, ...(next || {}) };
+    if (visualFlags.dimming) {
+      ambient.color.setHex(0x9aabbe); ambient.intensity = 0.26;
+      hemi.intensity = 0.2;
+      sun.color.setHex(0xd7e0ec); sun.intensity = 0.36;
+    } else {
+      ambient.color.setHex(0xffffff); ambient.intensity = 0.85;
+      hemi.intensity = 0;
+      sun.color.setHex(0xffffff); sun.intensity = 0.65;
+    }
+    for (const obj of fenceLightObjs) obj.visible = !!visualFlags.redLights;
+    for (const obj of wallLightObjs) obj.visible = !!visualFlags.yellowLights;
+    if (rampartRoot) {
+      const lights = new Set([...fenceLightObjs, ...wallLightObjs]);
+      rampartRoot.traverse((o) => {
+        if (o === rampartRoot || lights.has(o)) return;
+        o.visible = !!visualFlags.walls;
+      });
+      for (const obj of fenceLightObjs) obj.visible = !!visualFlags.redLights;
+      for (const obj of wallLightObjs) obj.visible = !!visualFlags.yellowLights;
+    }
+    snow.visible = !!visualFlags.snowfall;
+    for (const child of mapGroup.children) {
+      child.visible = child.userData.arenaKeep ? true : !!visualFlags.props;
+    }
+    if (riverPlane) riverPlane.material.color.setHex(visualFlags.brightRiver ? 0xffffff : 0x6a3030);
+    if (riverNebulaMat) riverNebulaMat.opacity = visualFlags.brightRiver ? 0.28 : 0.08;
+    for (const fish of riverFish) {
+      fish.g.traverse((o) => {
+        if (o.material?.emissive) o.material.emissiveIntensity = visualFlags.brightFish ? 0.72 : 0;
+      });
+    }
+    setFighterBright(player, visualFlags.brightPlayers);
+    aiRaiders.forEach((r) => setFighterBright(r, visualFlags.brightPlayers));
+    opponents.forEach((o) => setFighterBright(o, visualFlags.brightPlayers));
+  }
+
   // -- Public API -----------------------------------------------------------
   return {
     // Swap the local player's body style ("1" martial artist, "2" knight) and
@@ -3984,6 +4103,7 @@ export function createArenaGame(options) {
         ? { style: appearance.style === "2" ? "2" : "1", colors: { ...appearance.colors } }
         : null;
       applyBody(player, playerAppearance?.style || "1", playerAppearance?.colors || theme.player);
+      setFighterBright(player, visualFlags.brightPlayers);
     },
     mountAppearancePreview,
     setView(view) {
@@ -4005,8 +4125,8 @@ export function createArenaGame(options) {
       controllable = mode === "player";
     },
     setMapVariant(_variant) { applyTheme("game"); },
-    setSnowStyle(id) { applySnowStyle(id); },
-    getSnowStyle() { return snowStyle; },
+    setVisualFlags(flags) { applyVisualFlags(flags); },
+    getVisualFlags() { return { ...visualFlags }; },
     showMapToggle(_on) {},
     showRaiderCount(on) { raiderCountCtrl.classList.toggle("hidden", !on); },
     setAiCount(n) {
@@ -4247,22 +4367,15 @@ export function createArenaGame(options) {
       } else if (player.target) {
         mdx = player.target.x - player.group.position.x;
         mdz = player.target.z - player.group.position.z;
-      } else if (player.attackTarget && !player.attackTarget.dead) {
-        const dx = player.attackTarget.group.position.x - player.group.position.x;
-        const dz = player.attackTarget.group.position.z - player.group.position.z;
-        if (Math.hypot(dx, dz) > player.weapon.range) { mdx = dx; mdz = dz; }
       }
       const mlen = Math.hypot(mdx, mdz);
       lastMoveX = mlen > 1e-4 ? mdx / mlen : 0;
       lastMoveZ = mlen > 1e-4 ? mdz / mlen : 0;
       let aimX = authAimX, aimZ = authAimZ;
-      if (player.attackTarget) {
-        aimX = player.attackTarget.group.position.x;
-        aimZ = player.attackTarget.group.position.z;
-      } else if (player.target) {
+      if (player.target) {
         aimX = player.target.x; aimZ = player.target.z;
       }
-      const attack = authAttackPulse > 0 || !!(player.attackTarget && !player.attackTarget.dead);
+      const attack = authAttackPulse > 0;
       if (authAttackPulse > 0) authAttackPulse -= 1;
       const dash = authDashPulse > 0 || dashLeft > 0 || dashHeld;
       if (authDashPulse > 0) authDashPulse -= 1;
@@ -4432,7 +4545,7 @@ function buildHud() {
   const raiderCountCtrl = add('<div class="raider-count-ctrl game-ui hidden"><button class="rc-btn rc-minus">−</button><span class="rc-label"><span class="rc-num">1</span> Raiders</span><button class="rc-btn rc-plus">+</button></div>');
   const raiderCountEl = raiderCountCtrl.querySelector(".rc-num");
     const scorePanel = add('<div class="score-panel game-ui hidden"></div>');
-    const dashPill = add('<div class="dash-pill game-ui ready">DASH</div>');
+    const dashPill = add('<button type="button" class="dash-pill game-ui ready" aria-label="Dash">DASH</button>');
   const weaponPanel = add('<div class="wpanel game-ui"></div>');
   const ctrlRows = TOUCH_INPUT
     ? `<div class="ki-row"><span class="ki-key">Tap</span><span class="ki-desc">Move / Attack</span></div>
@@ -4560,7 +4673,7 @@ function stubApi() {
     setMapVariant: noop, showMapToggle: noop, showRaiderCount: noop, setAiCount: noop,
     setPing: noop, openSettings: noop, setPlayerAppearance: noop,
     showHomeScene: noop,
-    setSnowStyle: noop, getSnowStyle: () => 1,
+    setVisualFlags: noop, getVisualFlags: () => ({}),
     mountAppearancePreview: () => null
   };
 }
