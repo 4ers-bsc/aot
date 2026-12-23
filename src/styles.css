@@ -3035,6 +3035,8 @@ body.in-game .log-feed { left: 70px; }
   color: rgba(255, 255, 255, 0.3);
 }
 
+/* Theme tokens + selector bindings live in themes.css (loaded after this file). */
+
 /* ===== GL HF FIGHT banner ===== */
 .glhf-banner {
   position: fixed;

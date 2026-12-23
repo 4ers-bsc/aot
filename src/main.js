@@ -13,7 +13,10 @@ import { initHomeTutorial } from "./tutorial.js";
 import { initAdmin } from "./admin.js";
 import { initHomeChat } from "./chat.js";
 import { APPEARANCE_PRESETS } from "./appearance.js";
+import { initThemeSwitcher } from "./theme.js";
+import "./themes.css";
 
+initThemeSwitcher();
 mountViews();
 initHomeAnimations();
 // First-visit walkthrough — shows once when the home page loads (reveals after
@@ -688,6 +691,11 @@ const game = createArenaGame({
     else game.openSettings();
   }
 });
+
+window.addEventListener("gulag:themechange", (event) => {
+  game.setVisualTheme(event.detail?.themeId);
+});
+game.setVisualTheme(document.documentElement.dataset.theme);
 
 // -- Player skin (profile → APPEARANCE tab) ----------------------------------
 // Two fixed skins. Picking a card applies the skin live and remembers it on

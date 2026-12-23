@@ -12,6 +12,7 @@ import { escapeHtml } from "./utils.js";
 import { APPEARANCE_PRESETS } from "./appearance.js";
 import { WALL_THEME } from "./wallThemes.js";
 import { initSfx, setSfxEnabled, playSfx, setWaterLoop } from "./sound.js";
+import { getTheme, readStoredTheme, THEME_EVENT } from "./config/themes.js";
 
 const TILE = 2;
 const MAP_TILES = 50;
@@ -160,29 +161,33 @@ export function createArenaGame(options) {
   // silhouettes — just the starfield. A fixed 2D background texture, so it
   // never moves with the follow camera. Reused by applyTheme() instead of a
   // flat clear colour.
-  const skyTex = (() => {
-    const c = document.createElement("canvas");
-    c.width = 1024; c.height = 512;
-    const x = c.getContext("2d");
+  const skyCanvas = document.createElement("canvas");
+  skyCanvas.width = 1024; skyCanvas.height = 512;
+  const skyTex = new THREE.CanvasTexture(skyCanvas);
+  function paintSky(sceneTheme) {
+    const x = skyCanvas.getContext("2d");
     const g = x.createLinearGradient(0, 0, 0, 512);
-    g.addColorStop(0.0, "#000000"); g.addColorStop(0.6, "#050403"); g.addColorStop(1.0, "#0a0805");
+    g.addColorStop(0.0, sceneTheme.skyTop);
+    g.addColorStop(0.55, sceneTheme.skyMid);
+    g.addColorStop(1.0, sceneTheme.skyBot);
     x.fillStyle = g; x.fillRect(0, 0, 1024, 512);
-    // Golden stars, spread across the whole field with a few brighter ones
-    // wearing a soft gold halo.
-    for (let i = 0; i < 320; i++) {
-      const px = Math.random() * 1024, py = Math.random() * 512;
-      const bright = Math.random() < 0.12;
-      const s = bright ? 2.4 : 1.2;
-      if (bright) {
-        const halo = x.createRadialGradient(px, py, 0, px, py, 6);
-        halo.addColorStop(0, "rgba(255,205,80,0.5)"); halo.addColorStop(1, "rgba(255,205,80,0)");
-        x.fillStyle = halo; x.fillRect(px - 6, py - 6, 12, 12);
+    if (sceneTheme.stars) {
+      const rgb = sceneTheme.starColor || "255,220,140";
+      for (let i = 0; i < 280; i++) {
+        const px = Math.random() * 1024, py = Math.random() * 360;
+        const bright = Math.random() < 0.12;
+        const s = bright ? 2.2 : 1.1;
+        if (bright) {
+          const halo = x.createRadialGradient(px, py, 0, px, py, 6);
+          halo.addColorStop(0, `rgba(${rgb},0.45)`); halo.addColorStop(1, `rgba(${rgb},0)`);
+          x.fillStyle = halo; x.fillRect(px - 6, py - 6, 12, 12);
+        }
+        x.fillStyle = `rgba(${rgb},${(0.35 + Math.random() * 0.6).toFixed(2)})`;
+        x.fillRect(px, py, s, s);
       }
-      x.fillStyle = `rgba(255,${(190 + Math.random() * 50) | 0},${(70 + Math.random() * 60) | 0},${(0.35 + Math.random() * 0.6).toFixed(2)})`;
-      x.fillRect(px, py, s, s);
     }
-    return new THREE.CanvasTexture(c);
-  })();
+    skyTex.needsUpdate = true;
+  }
   scene.background = skyTex;
   scene.fog = new THREE.Fog(theme.bg, RD_FOG.Far[0], RD_FOG.Far[1]);
 
@@ -215,7 +220,10 @@ export function createArenaGame(options) {
   const camCenter = new THREE.Vector3(0, 0, 0);
   let following = true;
 
-  scene.add(new THREE.AmbientLight(0xffffff, 0.85));
+  const ambient = new THREE.AmbientLight(0xffffff, 0.85);
+  scene.add(ambient);
+  const hemi = new THREE.HemisphereLight(0xffffff, 0x444444, 0.35);
+  scene.add(hemi);
   const sun = new THREE.DirectionalLight(0xffffff, 0.65);
   sun.castShadow = true;
   sun.shadow.mapSize.set(SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
@@ -2630,6 +2638,7 @@ export function createArenaGame(options) {
   // -- Health bars ----------------------------------------------------------
   const _bv = new THREE.Vector3();
   const _sunOffset = new THREE.Vector3(20, 40, 12); // pre-alloc: reused every frame
+  let visualScene = getTheme(readStoredTheme()).scene;
   const _bulletDir = new THREE.Vector3();            // pre-alloc: reused per bullet per frame
   const _wasdR = new THREE.Vector3();
   const _wasdF = new THREE.Vector3();
@@ -2957,9 +2966,36 @@ export function createArenaGame(options) {
   // out of the gate; the player can re-enable it in Settings if their device
   // can spare the fill rate.
   const settings = { renderDistance: "Far", fog: false, msaa: !LOW_QUALITY, animations: true, centerCamera: false, hideHud: false, fps: true, ping: true, location: false, sound: true };
+  function applyVisualAtmosphere() {
+    const s = visualScene;
+    paintSky(s);
+    renderer.setClearColor(s.bg, 1);
+    scene.background = skyTex;
+    ambient.color.setHex(s.ambient.color);
+    ambient.intensity = s.ambient.intensity;
+    hemi.color.setHex(s.hemi.sky);
+    hemi.groundColor.setHex(s.hemi.ground);
+    hemi.intensity = s.hemi.intensity;
+    sun.color.setHex(s.sun.color);
+    sun.intensity = s.sun.intensity;
+    _sunOffset.set(s.sun.offset[0], s.sun.offset[1], s.sun.offset[2]);
+    snow.material.color.setHex(s.snow.color);
+    snow.material.opacity = s.snow.opacity;
+    snow.material.size = s.snow.size;
+    snow.material.needsUpdate = true;
+    applyFog();
+  }
   function applyFog() {
-    if (settings.fog) { const r = RD_FOG[settings.renderDistance]; scene.fog = new THREE.Fog(theme.bg, r[0], r[1]); }
-    else scene.fog = null;
+    const fogHex = visualScene?.fog ?? theme.bg;
+    if (settings.fog) {
+      const r = RD_FOG[settings.renderDistance];
+      scene.fog = new THREE.Fog(fogHex, r[0], r[1]);
+    } else if (visualScene) {
+      // Theme atmosphere haze — far enough that fighter silhouettes stay readable.
+      scene.fog = new THREE.Fog(fogHex, visualScene.fogNear, visualScene.fogFar);
+    } else {
+      scene.fog = null;
+    }
   }
   function applyMsaa() { renderer.setPixelRatio(settings.msaa ? Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO) : 1); }
   function refreshHud() {
@@ -2987,7 +3023,7 @@ export function createArenaGame(options) {
     settings, applyFog, applyMsaa, refreshHud, onSound: applySound,
     onCenter: () => { if (settings.centerCamera) following = true; },
   });
-  applyFog(); applyMsaa(); refreshHud();
+  applyVisualAtmosphere(); applyMsaa(); refreshHud();
   initSfx(); applySound(settings.sound);
 
   // Raider count control (demo only)
@@ -3098,7 +3134,7 @@ export function createArenaGame(options) {
     theme = THEMES[name] || THEMES.lobby;
     renderer.setClearColor(theme.bg, 1);
     scene.background = skyTex;
-    applyFog();
+    applyVisualAtmosphere();
     if (name === "game") makeGulagDecal();
     const newTex = makeGroundTex(theme.ground);
     ground.material.map.dispose();
@@ -3443,6 +3479,10 @@ export function createArenaGame(options) {
       applyBody(player, playerAppearance?.style || "1", playerAppearance?.colors || theme.player);
     },
     mountAppearancePreview,
+    setVisualTheme(themeId) {
+      visualScene = getTheme(themeId).scene;
+      applyVisualAtmosphere();
+    },
     setView(view) {
       viewIsGame = view === "game";
       document.body.classList.toggle("in-game", viewIsGame);
@@ -3901,7 +3941,7 @@ function stubApi() {
     receiveAttack: noop, generateMap: noop, clearAll: noop, destroy: noop,
     setMapVariant: noop, showMapToggle: noop, showRaiderCount: noop, setAiCount: noop,
     setPing: noop, openSettings: noop, setPlayerAppearance: noop,
-    showHomeScene: noop,
+    showHomeScene: noop, setVisualTheme: noop,
     mountAppearancePreview: () => null
   };
 }

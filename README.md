@@ -57,11 +57,14 @@ network" prompt — the cluster follows the RPC endpoint the app uses.
 
 ## Theme
 
-The website UI is **black and red only**: every colour sits on one crimson
-ramp (hue 356°) — black surfaces, red accents and red-tinted off-whites for
-text. The tokens live at the top of `src/styles.css`; the legacy `--gold-*`
-names are kept for compatibility but hold reds. The 3D arena keeps its
-original palette, except the river, which is blood-red.
+The website UI ships **five switchable visual themes**, chosen from the
+bottom-left dropdown and remembered in `localStorage` (`gulag_ui_theme`):
+**Brutalist** (industrial concrete), **Tactical** (esports glass),
+**Woodblock** (ink and parchment), **CRT** (phosphor terminal), and
+**Imperial** (obsidian and gold). Switching is live — no reload — and
+updates both the DOM chrome and the Three.js arena atmosphere. Tokens and
+selector bindings live in `src/themes.css`; the registry is
+`src/config/themes.js`. Gameplay, weapons, and Solana flows are unchanged.
 
 > The escrow account must also hold a little **SOL** to pay transaction fees and
 > the one-time rent when a winner's token account has to be created.
