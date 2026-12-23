@@ -106,9 +106,9 @@ create table public.matches (
   match_no       bigint generated always as identity,
   status         text not null default 'waiting'
     check (status in ('waiting', 'active', 'finished', 'disputed')),
-  -- Fix: restrict to the three supported lobby sizes (2, 5, 10)
+  -- Restrict to the two supported lobby sizes (2, 5)
   max_players    smallint not null default 2
-    check (max_players in (2, 5, 10)),
+    check (max_players in (2, 5)),
   created_by     uuid references auth.users(id) on delete set null,
   winner_user_id uuid references auth.users(id) on delete set null,
   created_at     timestamptz not null default timezone('utc', now()),
@@ -177,13 +177,12 @@ create table public.match_kills (
 -- Single source of truth for per-lobby match duration (read by both the
 -- server settler and the client countdown). Edit a row to change match length.
 create table public.match_config (
-  max_players      smallint primary key check (max_players in (2, 5, 10)),
+  max_players      smallint primary key check (max_players in (2, 5)),
   duration_seconds int not null check (duration_seconds between 30 and 3600)
 );
 insert into public.match_config (max_players, duration_seconds) values
   (2,  300),   -- 5 min
-  (5,  420),   -- 7 min
-  (10, 600);   -- 10 min
+  (5,  420);   -- 7 min
 
 -- Global maintenance switch. Single row (id is pinned to true). When value='y'
 -- the client shows an "under maintenance" screen and nothing else works; any
@@ -203,7 +202,7 @@ insert into public.maintain (id, value) values (true, 'n');
 -- because in-flight deposits were validated against the old fee.
 create table public.pvp_config (
   id                boolean primary key default true check (id), -- single-row guard
-  player_cap        int not null default 150  check (player_cap between 1 and 100000),
+  player_cap        int not null default 140  check (player_cap between 1 and 100000),
   entry_fee_tokens  int not null default 10000 check (entry_fee_tokens between 1 and 100000000),
   winner_share_bps  int not null default 9000 check (winner_share_bps between 0 and 10000)
 );
@@ -611,8 +610,8 @@ begin
   end if;
 
   -- Reject unsupported lobby sizes instead of silently converting
-  if v_size not in (2, 5, 10) then
-    raise exception 'invalid_max_players: must be 2, 5, or 10';
+  if v_size not in (2, 5) then
+    raise exception 'invalid_max_players: must be 2 or 5';
   end if;
 
   -- Refresh the profile (display name + login wallet) for this user. We can't use
@@ -826,7 +825,7 @@ stable
 security definer
 set search_path = public
 as $$
-  select coalesce((select player_cap from public.pvp_config where id), 150);
+  select coalesce((select player_cap from public.pvp_config where id), 140);
 $$;
 
 -- Public read of all three PvP tunables in one call. The browser loads this at
@@ -864,7 +863,12 @@ as $$
     'active', (select count(*) from public.match_players mp
                join public.matches m on m.id = mp.match_id
                where m.status in ('waiting', 'active')),
-    'cap',    public.pvp_capacity_cap()
+    'cap',    public.pvp_capacity_cap(),
+    'rooms_per_mode', 20,
+    'rooms_2', (select count(*) from public.matches
+                where status in ('waiting', 'active') and max_players = 2),
+    'rooms_5', (select count(*) from public.matches
+                where status in ('waiting', 'active') and max_players = 5)
   );
 $$;
 
@@ -2265,8 +2269,8 @@ begin
     raise exception 'deposit_wallet_required';
   end if;
 
-  if v_size not in (2, 5, 10) then
-    raise exception 'invalid_max_players: must be 2, 5, or 10';
+  if v_size not in (2, 5) then
+    raise exception 'invalid_max_players: must be 2 or 5';
   end if;
 
   v_deposit_tx := lower(trim(p_deposit_tx));  -- #7
@@ -2703,8 +2707,8 @@ begin
     raise exception 'deposit_wallet_required';
   end if;
 
-  if v_size not in (2, 5, 10) then
-    raise exception 'invalid_max_players: must be 2, 5, or 10';
+  if v_size not in (2, 5) then
+    raise exception 'invalid_max_players: must be 2 or 5';
   end if;
 
   v_deposit_tx := lower(trim(p_deposit_tx));
@@ -2939,6 +2943,7 @@ declare
   v_fee          int;
   v_share        int;
   v_dur          int;
+  v_rooms        int;
   -- Base58 is CASE-SENSITIVE — no lower() (see the Solana migration).
   v_token        text := regexp_replace(coalesce(trim(p_token_address), ''), '^.*:', '');
   v_escrow       text := regexp_replace(coalesce(trim(p_escrow_wallet),  ''), '^.*:', '');
@@ -2960,8 +2965,8 @@ begin
     raise exception 'deposit_wallet_required';
   end if;
 
-  if v_size not in (2, 5, 10) then
-    raise exception 'invalid_max_players: must be 2, 5, or 10';
+  if v_size not in (2, 5) then
+    raise exception 'invalid_max_players: must be 2 or 5';
   end if;
 
   v_deposit_tx := trim(p_deposit_tx);
@@ -3101,6 +3106,14 @@ begin
       'status',      v_status,
       'max_players', v_size
     );
+  end if;
+
+  select count(*) into v_rooms
+  from   public.matches
+  where  status in ('waiting', 'active')
+    and  max_players = v_size;
+  if v_rooms >= 20 then
+    raise exception 'rooms_full: all 20 %-player rooms are full', v_size;
   end if;
 
   select entry_fee_tokens, winner_share_bps

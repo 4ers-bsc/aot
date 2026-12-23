@@ -15,7 +15,7 @@
 -- mid-flight change).
 alter table public.pvp_config disable trigger pvp_config_guard;
 insert into public.pvp_config (id, player_cap, entry_fee_tokens, winner_share_bps)
-values (true, 150, 10000, 9000)
+values (true, 140, 10000, 9000)
 on conflict (id) do update
   set player_cap       = excluded.player_cap,
       entry_fee_tokens = excluded.entry_fee_tokens,
@@ -25,10 +25,11 @@ alter table public.pvp_config enable trigger pvp_config_guard;
 -- Per-lobby match durations (single source of truth for the timer + settler).
 insert into public.match_config (max_players, duration_seconds) values
   (2,  300),   -- 5 min
-  (5,  420),   -- 7 min
-  (10, 600)    -- 10 min
+  (5,  420)    -- 7 min
 on conflict (max_players) do update
   set duration_seconds = excluded.duration_seconds;
+
+delete from public.match_config where max_players = 10;
 
 -- Maintenance switch (single-row): 'n' = normal play, 'y' = under maintenance.
 insert into public.maintain (id, value) values (true, 'n')

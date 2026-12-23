@@ -1681,7 +1681,7 @@ export function initAdmin(supabase) {
         <div class="cfg-fields">
           <label class="cfg-field">Player cap
             <input id="cfgPlayerCap" class="cfg-input" type="number" min="1" max="100000" step="1" value="${escapeHtml(String(pvp.player_cap ?? ""))}" />
-            <span class="cfg-hint">Max concurrent players game-wide.</span>
+            <span class="cfg-hint">Max concurrent players game-wide (20 rooms × 2p + 20 rooms × 5p = 140).</span>
           </label>
           <label class="cfg-field">Entry fee ($GULAG)
             <input id="cfgEntryFee" class="cfg-input" type="number" min="1" max="100000000" step="1" value="${escapeHtml(String(pvp.entry_fee_tokens ?? ""))}"${locked ? " disabled" : ""} />

@@ -1,0 +1,39 @@
+# Gulag authoritative match-room server
+
+Cloudflare Worker + Durable Object that runs PvP matches when the Vercel client
+sets `VITE_GAME_SERVER_URL`. Auth, matchmaking, escrow, and payouts stay on
+Supabase. Demo mode never talks to this server.
+
+## Deploy checklist
+
+1. **Secrets** (from `server/`):
+
+   ```sh
+   npx wrangler secret put SUPABASE_URL
+   npx wrangler secret put SUPABASE_SERVICE_ROLE_KEY
+   npx wrangler secret put ALLOWED_ORIGINS
+   ```
+
+   `ALLOWED_ORIGINS` is a comma-separated list, e.g.
+   `https://gulag.world,http://localhost:3000`.
+
+2. **Apply the Supabase migration** `supabase/migrations/20261223_authoritative_match_and_room_caps.sql`
+   (creates `settle_authoritative_match`, drops 10-player mode, caps each mode
+   at 20 open/active rooms, sets `player_cap` to 140).
+
+3. **Deploy the Worker**, then point the Vercel client at it:
+
+   ```sh
+   npx wrangler deploy
+   ```
+
+   Set `VITE_GAME_SERVER_URL=wss://ws.gulag.world` (or the workers.dev URL) on
+   Vercel and rebuild. Leave it unset to keep the existing Supabase Realtime
+   path.
+
+## Local
+
+```sh
+npm test
+npx wrangler dev
+```

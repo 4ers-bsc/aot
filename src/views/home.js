@@ -24,7 +24,7 @@ export const html = `
         </div>
         <div class="hero-stat-divider"></div>
         <div class="hero-stat">
-          <div class="hero-stat-value">2·5·10</div>
+          <div class="hero-stat-value">2·5</div>
           <div class="hero-stat-label">Player Matches</div>
         </div>
       </div>
@@ -133,9 +133,8 @@ export const html = `
         </div>
         <div class="ch-aside">
           <table class="ch-table">
-            <tr style="--k:0"><th>Duel</th><td>2 players</td><td>5 min</td><td class="hs-gold">18,000</td></tr>
-            <tr style="--k:1"><th>Skirmish</th><td>5 players</td><td>7 min</td><td class="hs-gold">45,000</td></tr>
-            <tr style="--k:2"><th>Warzone</th><td>10 players</td><td>10 min</td><td class="hs-gold">90,000</td></tr>
+            <tr style="--k:0"><th>Duel</th><td>2 players · 20 rooms</td><td>5 min</td><td class="hs-gold">18,000</td></tr>
+            <tr style="--k:1"><th>Skirmish</th><td>5 players · 20 rooms</td><td>7 min</td><td class="hs-gold">45,000</td></tr>
           </table>
         </div>
       </article>

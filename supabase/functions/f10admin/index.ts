@@ -1315,7 +1315,7 @@ Deno.serve(async (req: Request) => {
             for (const r of raw) {
               const mp = intField(r?.max_players);
               const ds = intField(r?.duration_seconds);
-              if (![2, 5, 10].includes(mp)) return fail("max_players must be 2, 5, or 10");
+              if (![2, 5].includes(mp)) return fail("max_players must be 2 or 5");
               if (!(ds >= 30 && ds <= 3600)) return fail("duration_seconds must be between 30 and 3600");
               rows.push({ max_players: mp, duration_seconds: ds });
             }
