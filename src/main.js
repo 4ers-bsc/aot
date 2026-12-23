@@ -235,6 +235,7 @@ const els = {
   gameOverName: document.getElementById("gameOverName"),
   gameOverMenuBtn: document.getElementById("gameOverMenuBtn"),
   gameOverPlayAgainBtn: document.getElementById("gameOverPlayAgainBtn"),
+  gameOverPvpBtn: document.getElementById("gameOverPvpBtn"),
   gameOverHomeBtn: document.getElementById("gameOverHomeBtn"),
   logFeed: document.getElementById("logFeed")
 };
@@ -643,6 +644,24 @@ async function fetchVerifiedKills(matchId) {
   }
 }
 
+function bindSnowSwitch(gameApi) {
+  const root = document.getElementById("snowSwitch");
+  if (!root) return;
+  const sync = (choice) => {
+    root.querySelectorAll("button[data-snow]").forEach((btn) => {
+      btn.classList.toggle("active", Number(btn.dataset.snow) === choice);
+    });
+  };
+  root.addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-snow]");
+    if (!btn) return;
+    const choice = Number(btn.dataset.snow) === 1 ? 1 : 2;
+    gameApi.setSnowChoice?.(choice);
+    sync(choice);
+  });
+  sync(gameApi.getSnowChoice?.() || 2);
+}
+
 const game = createArenaGame({
   mount: els.arenaMount,
   onLocalState: (snapshot) => {
@@ -685,10 +704,9 @@ const game = createArenaGame({
     const dmgWrap = document.getElementById("gameOverDamageWrap");
     if (dmgEl) dmgEl.textContent = String(stats?.damage ?? 0);
     dmgWrap?.classList.remove("hidden");
-    els.gameOverPrize?.classList.add("hidden");
-    els.gameOverMenuBtn.classList.add("hidden");
-    els.gameOverPlayAgainBtn?.classList.remove("hidden");
-    els.gameOverHomeBtn?.classList.remove("hidden");
+    document.getElementById("gameOverPrize")?.classList.add("hidden");
+    document.getElementById("gameOverRetryBtn")?.classList.add("hidden");
+    setGameOverActions();
   },
   // HUD menu button (top-right): open the in-game menu, same as pressing Esc.
   // Settings stays reachable through that menu's Settings entry.
@@ -697,6 +715,7 @@ const game = createArenaGame({
     else game.openSettings();
   }
 });
+bindSnowSwitch(game);
 
 // -- Player skin (profile → APPEARANCE tab) ----------------------------------
 // Two fixed skins. Picking a card applies the skin live and remembers it on
@@ -803,9 +822,18 @@ function bindUi() {
   // Returning to the menu after a match fully reloads the page. This guarantees a
   // clean slate (3D scene, realtime channel, match state) for the next game.
   els.gameOverMenuBtn.addEventListener("click", () => { window.location.reload(); });
-  els.gameOverPlayAgainBtn?.addEventListener("click", () => {
-    hideGameOver();
-    startDemo();
+  els.gameOverPlayAgainBtn?.addEventListener("click", async () => {
+    if (state.match?.mode === "demo") {
+      hideGameOver();
+      startDemo();
+      return;
+    }
+    await leaveMatch({ skipConfirm: true });
+    startPvp();
+  });
+  els.gameOverPvpBtn?.addEventListener("click", async () => {
+    await leaveMatch({ skipConfirm: true });
+    startPvp();
   });
   els.gameOverHomeBtn?.addEventListener("click", () => { leaveMatch({ skipConfirm: true }); });
   document.getElementById("gameOverRetryBtn")?.addEventListener("click", () => retryPayout());
@@ -1346,12 +1374,21 @@ function showGameOver(result, reason, standings = [], prizeAmount = null, kills 
   const timeEl  = document.getElementById("gameOverTime");
   if (killsEl) killsEl.textContent = kills ?? ledger.kills.size;
   if (timeEl)  timeEl.textContent  = fmtDuration(timeMs ?? (ledger.startMs ? Date.now() - ledger.startMs : 0));
+  const dmgEl = document.getElementById("gameOverDamage");
+  if (dmgEl && state.match?.mode !== "demo") {
+    let dealt = 0;
+    ledger.damage.forEach((entry) => { dealt += entry.total || 0; });
+    dmgEl.textContent = String(Math.round(dealt));
+  }
+  document.getElementById("gameOverDamageWrap")?.classList.remove("hidden");
   renderStandings(standings);
-  // Prize display
+  // Prize display. Demo matches never pay out, so a demo win must not open
+  // the prize box or show a payout failure.
   const prizeEl  = document.getElementById("gameOverPrize");
   const prizeAmt = document.getElementById("gameOverPrizeAmount");
+  const demoResult = state.match?.mode === "demo";
   if (prizeEl && prizeAmt) {
-    if (win) {
+    if (win && !demoResult) {
       prizeAmt.textContent = prizeAmount === "pending" ? "Processing payout…" : prizeAmount !== null
         ? prizeAmount.toLocaleString(undefined, { maximumFractionDigits: 0 }) + " $GULAG"
         : "Payout failed — contact support";
@@ -1359,14 +1396,22 @@ function showGameOver(result, reason, standings = [], prizeAmount = null, kills 
       prizeEl.classList.remove("hidden");
     } else {
       prizeEl.classList.add("hidden");
+      prizeAmt.classList.remove("go-prize-amount--error");
+      prizeAmt.textContent = "";
     }
   }
-  // Hide menu button while payout is in-flight; show it for losses immediately
-  els.gameOverMenuBtn.classList.toggle("hidden", win && prizeAmount === "pending");
-  els.gameOverPlayAgainBtn?.classList.add("hidden");
-  els.gameOverHomeBtn?.classList.add("hidden");
-  document.getElementById("gameOverDamageWrap")?.classList.add("hidden");
+  setGameOverActions(win && prizeAmount === "pending");
   els.gameOver.classList.remove("hidden");
+}
+
+function setGameOverActions(payoutPending = false) {
+  els.gameOverMenuBtn?.classList.add("hidden");
+  els.gameOverPlayAgainBtn?.classList.toggle("hidden", payoutPending);
+  els.gameOverPvpBtn?.classList.toggle("hidden", payoutPending);
+  if (els.gameOverHomeBtn) {
+    els.gameOverHomeBtn.textContent = "Back to Home";
+    els.gameOverHomeBtn.classList.remove("hidden");
+  }
 }
 
 // Re-render the wins/losses on an already-visible game-over card. The winner's
@@ -1398,6 +1443,11 @@ function updateGameOverPrize(prizeAmount, payoutTx = null, failReason = null) {
   const prizeAmt  = document.getElementById("gameOverPrizeAmount");
   const retryBtn  = document.getElementById("gameOverRetryBtn");
   if (!prizeEl || !prizeAmt) return;
+  if (state.match?.mode === "demo") {
+    prizeEl.classList.add("hidden");
+    retryBtn?.classList.add("hidden");
+    return;
+  }
   if (prizeAmount !== null) {
     prizeAmt.textContent = prizeAmount.toLocaleString(undefined, { maximumFractionDigits: 0 }) + " $GULAG";
     // Big gold-number styling for a real prize; drop any error styling from a
@@ -1417,7 +1467,7 @@ function updateGameOverPrize(prizeAmount, payoutTx = null, failReason = null) {
     retryBtn?.classList.remove("hidden");
     setGameOverTxLink(null);
   }
-  els.gameOverMenuBtn.classList.remove("hidden");
+  setGameOverActions(false);
 }
 
 // f10treasurer returns business failures as a non-2xx status, so supabase-js
@@ -2796,7 +2846,7 @@ function showLobby() {
   const connected = !!state.user;
   toggle(els.signInWalletBtn, !connected);
   toggle(els.howToPlayBtn, true);
-  toggle(els.profileBtn, connected);
+  toggle(els.profileBtn, true);
   toggle(els.demoBtn, true);
   // One hero CTA: connects the wallet first, becomes PLAY PVP after —
   // startPvp() falls back to signIn() when no wallet is connected.
