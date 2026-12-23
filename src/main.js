@@ -692,11 +692,6 @@ const game = createArenaGame({
   }
 });
 
-window.addEventListener("gulag:themechange", (event) => {
-  game.setVisualTheme(event.detail?.themeId);
-});
-game.setVisualTheme(document.documentElement.dataset.theme);
-
 // -- Player skin (profile → APPEARANCE tab) ----------------------------------
 // Two fixed skins. Picking a card applies the skin live and remembers it on
 // this device; the Save button writes the preference to the wallet profile

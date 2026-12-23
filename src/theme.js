@@ -1,6 +1,6 @@
-// Live UI theme switcher. Applies a theme id to <html data-theme>, persists it,
-// and notifies CSS + the Three.js arena via the gulag:themechange event.
-// Switching never reloads the page and never interrupts an active match.
+// Live UI architecture switcher. Applies a theme id to <html data-theme> and
+// persists it. Switching never reloads the page, never touches the 3D arena,
+// and never interrupts an active match.
 
 import {
   THEMES,
@@ -24,7 +24,7 @@ function applyDom(id) {
   const theme = getTheme(id);
   currentTheme = theme.id;
   document.documentElement.dataset.theme = theme.id;
-  document.documentElement.style.colorScheme = theme.id === "woodblock" ? "light" : "dark";
+  document.documentElement.style.colorScheme = (theme.id === "dossier" || theme.id === "retro-os") ? "light" : "dark";
   persist(theme.id);
   window.dispatchEvent(new CustomEvent(THEME_EVENT, { detail: { themeId: theme.id, theme } }));
   syncSwitcherUi();
@@ -126,10 +126,21 @@ export function setTheme(id) {
   return next;
 }
 
+function bindFolderTabs() {
+  document.addEventListener("click", (e) => {
+    const tab = e.target.closest?.(".theme-folder-tab");
+    if (!tab) return;
+    document.querySelectorAll(".theme-folder-tab").forEach((other) => {
+      other.classList.toggle("is-active", other === tab);
+    });
+  });
+}
+
 export function initThemeSwitcher() {
   const initial = readStoredTheme();
   applyDom(initial);
   if (!document.getElementById("themeSwitcher")) buildSwitcher();
+  bindFolderTabs();
   syncSwitcherUi();
   return currentTheme;
 }

@@ -57,14 +57,14 @@ network" prompt — the cluster follows the RPC endpoint the app uses.
 
 ## Theme
 
-The website UI ships **five switchable visual themes**, chosen from the
-bottom-left dropdown and remembered in `localStorage` (`gulag_ui_theme`):
-**Brutalist** (industrial concrete), **Tactical** (esports glass),
-**Woodblock** (ink and parchment), **CRT** (phosphor terminal), and
-**Imperial** (obsidian and gold). Switching is live — no reload — and
-updates both the DOM chrome and the Three.js arena atmosphere. Tokens and
-selector bindings live in `src/themes.css`; the registry is
-`src/config/themes.js`. Gameplay, weapons, and Solana flows are unchanged.
+The website UI ships **five switchable layout architectures**, chosen from
+the bottom-left dropdown and remembered in `localStorage` (`gulag_ui_theme`):
+**Constructivist** (asymmetric poster), **Command** (esports deck),
+**Dossier** (classified folder), **Retro OS** (desktop windowing), and
+**Monolith** (editorial gallery). Switching is live — no reload — and
+restyles Home, Lobby, modals, and HUD chrome only. The 3D arena is
+identical to `main` on every theme. Registry: `src/config/themes.js`;
+layout CSS: `src/themes.css`. Gameplay, weapons, and Solana flows are unchanged.
 
 > The escrow account must also hold a little **SOL** to pay transaction fees and
 > the one-time rent when a winner's token account has to be created.
