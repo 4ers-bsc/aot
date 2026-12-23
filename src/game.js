@@ -215,8 +215,11 @@ export function createArenaGame(options) {
   const camCenter = new THREE.Vector3(0, 0, 0);
   let following = true;
 
-  scene.add(new THREE.AmbientLight(0xffffff, 0.85));
-  const sun = new THREE.DirectionalLight(0xffffff, 0.65);
+  // Night-lit yard: dim global fill so the fence beacons and wall floods read,
+  // while fighters and shots stay readable in combat.
+  scene.add(new THREE.AmbientLight(0x9aabbe, 0.26));
+  scene.add(new THREE.HemisphereLight(0x7f93ab, 0x1a100c, 0.2));
+  const sun = new THREE.DirectionalLight(0xd7e0ec, 0.36);
   sun.castShadow = true;
   sun.shadow.mapSize.set(SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
   sun.shadow.camera.near = 1;
@@ -545,6 +548,93 @@ export function createArenaGame(options) {
     barbedFence("z", -WMID, -WMID, WMID); // west
     barbedFence("z",  WMID, -WMID, WMID); // east
     barbedFence("x",  WMID, -WMID, WMID); // south (near camera)
+
+    // Perimeter lights only — fence posts, walls, and towers stay as on main.
+    const beaconGeo = new THREE.SphereGeometry(0.18, 8, 6);
+    const beaconMat = new THREE.MeshStandardMaterial({
+      color: 0xff2a22, emissive: 0xff1a12, emissiveIntensity: 2.4, roughness: 0.32, metalness: 0.15,
+    });
+    const glowTex = (rgb) => {
+      const c = document.createElement("canvas"); c.width = c.height = 64;
+      const g = c.getContext("2d");
+      const rad = g.createRadialGradient(32, 32, 1, 32, 32, 32);
+      rad.addColorStop(0, `rgba(${rgb},0.95)`);
+      rad.addColorStop(0.42, `rgba(${rgb},0.38)`);
+      rad.addColorStop(1, `rgba(${rgb},0)`);
+      g.fillStyle = rad; g.fillRect(0, 0, 64, 64);
+      return new THREE.CanvasTexture(c);
+    };
+    const redGlowTex = glowTex("255,64,52");
+    const amberGlowTex = glowTex("255,176,72");
+    const beaconGlows = [];
+    const addBeacon = (x, z, phase) => {
+      const lamp = new THREE.Mesh(beaconGeo, beaconMat);
+      lamp.position.set(x, FENCE_H + 0.28, z);
+      rampart.add(lamp);
+      const glow = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: redGlowTex, transparent: true, blending: THREE.AdditiveBlending,
+        depthWrite: false, opacity: 0.88,
+      }));
+      glow.position.set(x, FENCE_H + 0.28, z);
+      glow.scale.set(2.8, 2.8, 1);
+      rampart.add(glow);
+      beaconGlows.push({ sprite: glow, phase });
+    };
+    const POST_STEP = 7.5;
+    [["x", -WMID], ["z", -WMID], ["z", WMID], ["x", WMID]].forEach(([axis, fixed], side) => {
+      const n = Math.max(2, Math.round((2 * WMID) / POST_STEP));
+      for (let i = 0; i <= n; i++) {
+        const p = -WMID + (2 * WMID) * (i / n);
+        if (Math.abs(p) > WMID - T_W / 2 + 0.2) continue;
+        const x = axis === "x" ? p : fixed;
+        const z = axis === "x" ? fixed : p;
+        addBeacon(x, z, side * 1.7 + i * 0.55);
+      }
+    });
+    wallFX.push((t) => {
+      for (const B of beaconGlows) {
+        B.sprite.material.opacity = 0.62 + 0.3 * (0.5 + 0.5 * Math.sin(t * 3.1 + B.phase));
+      }
+    });
+    [[-MAP_HALF, 0], [MAP_HALF, 0], [0, -MAP_HALF], [0, MAP_HALF]].forEach(([x, z]) => {
+      const rim = new THREE.PointLight(0xff2a22, LOW_QUALITY ? 0.35 : 0.55, 18, 2);
+      rim.position.set(x, FENCE_H + 0.4, z);
+      rampart.add(rim);
+    });
+
+    const housingMat = new THREE.MeshStandardMaterial({ color: 0x2a2418, roughness: 0.55, metalness: 0.4 });
+    const bulbMat = new THREE.MeshStandardMaterial({
+      color: 0xffc56a, emissive: 0xff9a28, emissiveIntensity: 1.9, roughness: 0.35, metalness: 0.18,
+    });
+    const housingGeo = new THREE.BoxGeometry(0.38, 0.22, 0.18);
+    const bulbGeo = new THREE.BoxGeometry(0.2, 0.1, 0.1);
+    const placeSconce = (x, z, ix, iz) => {
+      const housing = new THREE.Mesh(housingGeo, housingMat);
+      housing.position.set(x + ix * 0.16, 1.52, z + iz * 0.16);
+      housing.rotation.y = Math.atan2(ix, iz);
+      rampart.add(housing);
+      const bulb = new THREE.Mesh(bulbGeo, bulbMat);
+      bulb.position.set(x + ix * 0.3, 1.46, z + iz * 0.3);
+      rampart.add(bulb);
+      const glow = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: amberGlowTex, transparent: true, blending: THREE.AdditiveBlending,
+        depthWrite: false, opacity: 0.82,
+      }));
+      glow.position.set(x + ix * 0.55, 1.2, z + iz * 0.55);
+      glow.scale.set(4.2, 3.2, 1);
+      rampart.add(glow);
+    };
+    for (let t = -MAP_HALF + 10; t <= MAP_HALF - 10; t += 16) {
+      placeSconce(t, -MAP_HALF, 0, 1);
+      placeSconce(t, MAP_HALF, 0, -1);
+      placeSconce(-MAP_HALF, t, 1, 0);
+      placeSconce(MAP_HALF, t, -1, 0);
+    }
+    [[0, -MAP_HALF + 2.4], [0, MAP_HALF - 2.4], [-MAP_HALF + 2.4, 0], [MAP_HALF - 2.4, 0]].forEach(([x, z]) => {
+      const flood = new THREE.PointLight(0xffb15a, LOW_QUALITY ? 0.7 : 1.15, 22, 2);
+      flood.position.set(x, 2.2, z);
+      rampart.add(flood);
+    });
 
     // -- Four corner beacon towers: a tall dark shaft banded with gold, GULAG
     //    plaques on every face, a crenellated crown and a glowing gold lantern.

@@ -3,7 +3,7 @@ export const html = `
   <div class="game-over hidden" id="gameOver">
     <div class="game-over-card">
       <div class="go-card-shine" aria-hidden="true"></div>
-      <img class="go-logo" src="/logo.png" alt="The Gulag" />
+      <div class="go-badge">THE GULAG</div>
       <div class="game-over-title" id="gameOverTitle">VICTORY</div>
       <div class="go-matchno hidden" id="gameOverMatchNo"></div>
       <div class="game-over-reason" id="gameOverReason"></div>
@@ -21,7 +21,7 @@ export const html = `
           <span class="go-summary-num" id="gameOverTime">0:00</span>
           <span class="go-summary-label">Time</span>
         </div>
-        <div class="go-summary-item hidden" id="gameOverDamageWrap">
+        <div class="go-summary-item" id="gameOverDamageWrap">
           <span class="go-summary-num" id="gameOverDamage">0</span>
           <span class="go-summary-label">Damage</span>
         </div>
@@ -42,8 +42,9 @@ export const html = `
       </div>
       <button class="game-over-retry hidden" id="gameOverRetryBtn" type="button">Retry Payout</button>
       <div class="game-over-actions">
-        <button class="game-over-menu hidden" id="gameOverPlayAgainBtn" type="button">Play Again</button>
-        <button class="game-over-menu hidden" id="gameOverHomeBtn" type="button">Back to Home</button>
+        <button class="game-over-menu go-btn-primary hidden" id="gameOverPlayAgainBtn" type="button">Play Again</button>
+        <button class="game-over-menu go-btn-secondary hidden" id="gameOverPvpBtn" type="button">Play PvP</button>
+        <button class="game-over-menu go-btn-ghost hidden" id="gameOverHomeBtn" type="button">Back to Home</button>
         <button class="game-over-menu hidden" id="gameOverMenuBtn" type="button">Main Menu</button>
       </div>
     </div>
