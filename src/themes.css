@@ -1,0 +1,997 @@
+/* ===========================================================================
+   THE GULAG — five layout architectures
+   Each theme rebuilds Home / Lobby / Modal / HUD placement. Colour tokens
+   support the layout; they are not the design. The 3D canvas is never tinted.
+   =========================================================================== */
+
+.theme-folder-tabs,
+.theme-os-titlebar,
+.theme-mono-kicker { display: none; pointer-events: none; }
+.theme-folder-tab {
+  appearance: none; background: transparent; border: 0; color: inherit;
+  font: inherit; cursor: pointer;
+}
+
+/* Poster / folder / desktop menus use their own stage. The arena canvas
+   stays mounted and returns unchanged the moment a match starts. */
+html[data-theme="constructivist"] body:not(.in-game) .arena-mount,
+html[data-theme="constructivist"] body:not(.in-game) .world-vignette,
+html[data-theme="constructivist"] body:not(.in-game) .world-grain,
+html[data-theme="constructivist"] body:not(.in-game) .world-scanlines,
+html[data-theme="dossier"] body:not(.in-game) .arena-mount,
+html[data-theme="dossier"] body:not(.in-game) .world-vignette,
+html[data-theme="dossier"] body:not(.in-game) .world-grain,
+html[data-theme="dossier"] body:not(.in-game) .world-scanlines,
+html[data-theme="retro-os"] body:not(.in-game) .arena-mount,
+html[data-theme="retro-os"] body:not(.in-game) .world-vignette,
+html[data-theme="retro-os"] body:not(.in-game) .world-grain,
+html[data-theme="retro-os"] body:not(.in-game) .world-scanlines {
+  visibility: hidden;
+}
+
+/* In-game: zero full-screen tint, scanline, grain, or vignette over the arena. */
+body.in-game .world-vignette,
+body.in-game .world-grain,
+body.in-game .world-scanlines,
+body.in-game .world-glitch,
+body.in-game::before,
+body.in-game::after {
+  display: none !important;
+  content: none !important;
+  background: none !important;
+  opacity: 0 !important;
+  filter: none !important;
+}
+body.in-game .arena-canvas,
+body.in-game .arena-mount {
+  filter: none !important;
+  mix-blend-mode: normal !important;
+}
+
+/* ----- Switcher (shared, restyled per theme) ----------------------------- */
+.theme-switcher {
+  position: fixed;
+  left: 16px;
+  bottom: 118px;
+  z-index: 72;
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: flex-start;
+  gap: 8px;
+  pointer-events: none;
+}
+.theme-switcher > * { pointer-events: auto; }
+body.in-game .theme-switcher { bottom: 198px; left: 16px; }
+
+.theme-switcher-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 6px 10px 6px 8px;
+  background: var(--switcher-bg, rgba(12, 8, 8, 0.92));
+  color: var(--switcher-fg, #f7efef);
+  border: var(--border-w, 1px) solid var(--switcher-border, rgba(255,255,255,0.22));
+  box-shadow: var(--shadow, 0 12px 28px rgba(0,0,0,0.45));
+  font-family: var(--font-head);
+  font-size: 0.68rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.theme-switcher-trigger:hover { transform: none; filter: none; }
+.theme-switcher-swatch {
+  width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0;
+  box-shadow: 0 0 0 1px rgba(255,255,255,0.35);
+}
+.theme-switcher-caret {
+  width: 0; height: 0;
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+  border-bottom: 5px solid currentColor;
+}
+.theme-switcher.is-open .theme-switcher-caret {
+  border-bottom: 0; border-top: 5px solid currentColor;
+}
+.theme-switcher-menu {
+  display: flex; flex-direction: column; min-width: 196px; padding: 6px;
+  background: var(--switcher-bg, rgba(12, 8, 8, 0.94));
+  border: var(--border-w, 1px) solid var(--switcher-border, rgba(255,255,255,0.22));
+  box-shadow: var(--shadow, 0 12px 28px rgba(0,0,0,0.45));
+}
+.theme-switcher-menu[hidden] { display: none !important; }
+.theme-switcher-option {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  padding: 8px; background: transparent; color: var(--switcher-fg, #f7efef);
+  border: 0; text-align: left;
+}
+.theme-switcher-option:hover,
+.theme-switcher-option.is-active { background: var(--accent-soft, rgba(255,255,255,0.08)); transform: none; filter: none; }
+.theme-switcher-option-copy { display: flex; flex-direction: column; gap: 1px; }
+.theme-switcher-option-name {
+  font-family: var(--font-head); font-size: 0.7rem;
+  letter-spacing: 0.1em; text-transform: uppercase;
+}
+.theme-switcher-option-style {
+  font-family: var(--font-body); font-size: 0.62rem; color: var(--muted, #c2aaac);
+}
+
+@media (max-width: 640px) {
+  .theme-switcher { left: 10px; bottom: 108px; }
+  body.in-game .theme-switcher { left: 10px; bottom: 184px; }
+}
+
+/* ===========================================================================
+   1. CONSTRUCTIVIST — asymmetric poster, stacked slabs, stamped HUD
+   =========================================================================== */
+html[data-theme="constructivist"] {
+  --bg: #1b1d1f; --bg-deep: #121416;
+  --text: #e8e6e1; --muted: #b7b4ad; --soft: #8d8a84;
+  --accent: #d93829; --accent-dim: #a3261b; --accent-soft: rgba(217,56,41,0.18);
+  --line: #0e1012; --line-strong: #0e1012;
+  --gold: #d93829; --gold-hi: #e8e6e1; --gold-lo: #8f2218;
+  --gold-grad: linear-gradient(#e8e6e1, #c8c4bb);
+  --gold-grad-btn: linear-gradient(#d93829, #a3261b);
+  --gold-grad-vintage: linear-gradient(#f0eee8, #b7b4ad);
+  --gold-grad-btn-vintage: linear-gradient(#d93829, #a3261b);
+  --bone-grad: linear-gradient(#f3f1eb, #c8c4bb);
+  --font-display: "Oswald", "Arial Narrow", Impact, sans-serif;
+  --font-head: "Oswald", "Arial Narrow", sans-serif;
+  --font-body: "Oswald", "Arial Narrow", sans-serif;
+  --radius: 0px; --border-w: 2px;
+  --shadow: 6px 6px 0 #0b0c0d;
+  --switcher-bg: #1b1d1f; --switcher-fg: #e8e6e1; --switcher-border: #0e1012;
+  --surface: #26292c; --surface-strong: #1b1d1f;
+  color-scheme: dark;
+}
+html[data-theme="constructivist"] body {
+  background: #1b1d1f;
+  letter-spacing: 0.04em;
+}
+html[data-theme="constructivist"] .site-nav {
+  height: 52px;
+  padding: 0 18px;
+  background: #d93829;
+  border-bottom: 4px solid #0e1012;
+}
+html[data-theme="constructivist"] .site-nav-logo { height: 36px; filter: grayscale(1) brightness(2); }
+html[data-theme="constructivist"] .nav-connect-btn,
+html[data-theme="constructivist"] .nav-profile-btn {
+  background: #1b1d1f; color: #e8e6e1; border: 2px solid #0e1012; border-radius: 0;
+}
+html[data-theme="constructivist"] .nav-hamburger span { background: #1b1d1f; border-radius: 0; }
+html[data-theme="constructivist"] .nav-menu {
+  border-radius: 0; border: 2px solid #0e1012; background: #1b1d1f;
+}
+
+html[data-theme="constructivist"] .home-screen {
+  display: grid;
+  grid-template-columns: 55% 45%;
+  grid-template-rows: 1fr auto;
+  top: 52px;
+  height: calc(100vh - 52px); height: calc(100dvh - 52px);
+  padding: 0;
+  background: linear-gradient(90deg, #1b1d1f 0 55%, #121416 55%);
+}
+html[data-theme="constructivist"] .hero-section {
+  grid-column: 1; grid-row: 1;
+  align-items: flex-start;
+  justify-content: flex-start;
+  padding: 36px 28px 12px 36px;
+  text-align: left;
+}
+html[data-theme="constructivist"] .hero-title-block { align-items: flex-start; text-align: left; }
+html[data-theme="constructivist"] .hero-big-the {
+  font-size: clamp(1rem, 2vw, 1.4rem);
+  letter-spacing: 0.55em;
+  color: #d93829;
+  -webkit-text-fill-color: #d93829;
+  background: none; filter: none;
+}
+html[data-theme="constructivist"] .hero-big-gulag {
+  font-size: clamp(4.2rem, 11vw, 8.6rem);
+  line-height: 0.78;
+  letter-spacing: -0.03em;
+  color: #e8e6e1;
+  -webkit-text-fill-color: #e8e6e1;
+  background: none; filter: none;
+  text-transform: uppercase;
+}
+html[data-theme="constructivist"] .hero-beta {
+  margin-top: 10px; border-radius: 0;
+  background: #e8e6e1; color: #1b1d1f; border: 2px solid #0e1012;
+}
+html[data-theme="constructivist"] .hero-tagline {
+  width: 100%; max-width: none; margin: 18px 0 0;
+  border-radius: 0; border: 0; border-top: 8px solid #d93829; border-bottom: 2px solid #0e1012;
+  background: #26292c; text-align: left; padding: 14px 16px;
+}
+html[data-theme="constructivist"] .hero-subtitle { justify-content: flex-start; color: #d93829; }
+html[data-theme="constructivist"] .hero-subtitle::before,
+html[data-theme="constructivist"] .hero-subtitle::after { display: none; }
+html[data-theme="constructivist"] .hero-stats { justify-content: flex-start; }
+html[data-theme="constructivist"] .hero-stat { text-align: left; }
+html[data-theme="constructivist"] .hero-stat-value {
+  color: #e8e6e1; -webkit-text-fill-color: #e8e6e1; background: none; filter: none;
+}
+html[data-theme="constructivist"] .hero-stat-label { color: #b7b4ad; }
+
+html[data-theme="constructivist"] .home-actions {
+  grid-column: 2; grid-row: 1 / span 2;
+  justify-content: center;
+  align-items: stretch;
+  padding: 72px 28px 28px;
+  background: #121416;
+  border-left: 4px solid #d93829;
+  gap: 0;
+}
+html[data-theme="constructivist"] .home-actions-row {
+  flex-direction: column; width: 100%; gap: 0;
+}
+html[data-theme="constructivist"] .home-btn {
+  width: 100%; min-width: 0; height: 64px;
+  border-radius: 0; border: 0; border-bottom: 2px solid #0e1012;
+  justify-content: flex-start; padding: 0 22px;
+  font-size: 1.05rem; letter-spacing: 0.18em;
+}
+html[data-theme="constructivist"] .home-btn-hero {
+  height: 88px; background: #d93829; color: #e8e6e1;
+  box-shadow: none; text-shadow: none;
+}
+html[data-theme="constructivist"] .home-btn-hero::after { display: none; }
+html[data-theme="constructivist"] .home-btn-secondary {
+  background: #26292c; color: #e8e6e1;
+}
+html[data-theme="constructivist"] .info-strip {
+  grid-column: 1; grid-row: 2;
+  background: #e8e6e1; color: #1b1d1f;
+  border: 0; border-top: 4px solid #0e1012;
+}
+html[data-theme="constructivist"] .info-tile { border-right: 2px solid #1b1d1f; }
+html[data-theme="constructivist"] .info-tile-label,
+html[data-theme="constructivist"] .info-tile-desc,
+html[data-theme="constructivist"] .info-tile-multi,
+html[data-theme="constructivist"] .info-tile-icon { color: #1b1d1f; }
+html[data-theme="constructivist"] .info-tile-multiplier { background: #d93829; border: 0; }
+html[data-theme="constructivist"] .info-tile-multiplier .info-tile-multi,
+html[data-theme="constructivist"] .info-tile-multiplier .info-tile-label,
+html[data-theme="constructivist"] .info-tile-multiplier .info-tile-desc { color: #e8e6e1; }
+
+html[data-theme="constructivist"] .pvp-lobby { background: rgba(18,20,22,0.72); }
+html[data-theme="constructivist"] .pvp-lobby-card,
+html[data-theme="constructivist"] .game-over-card,
+html[data-theme="constructivist"] .panel {
+  border-radius: 0; border: 3px solid #0e1012;
+  background: #1b1d1f; color: #e8e6e1;
+  box-shadow: 8px 8px 0 #d93829;
+}
+html[data-theme="constructivist"] .pvp-lobby-card {
+  display: grid;
+  grid-template-columns: 1.1fr 0.9fr;
+  text-align: left;
+  align-items: start;
+  max-width: 720px;
+  width: min(720px, calc(100vw - 32px));
+}
+html[data-theme="constructivist"] .pvp-lobby-title { grid-column: 1 / -1; color: #d93829; font-size: 2rem; }
+html[data-theme="constructivist"] .panel-head { background: #d93829; color: #e8e6e1; border-radius: 0; }
+html[data-theme="constructivist"] .overlay { background: rgba(18,20,22,0.7); }
+
+/* Constructivist HUD: stamped corner blocks */
+html[data-theme="constructivist"] .gear,
+html[data-theme="constructivist"] .mute-btn,
+html[data-theme="constructivist"] .raider-count-ctrl,
+html[data-theme="constructivist"] .slot,
+html[data-theme="constructivist"] .wpanel,
+html[data-theme="constructivist"] .game-minimap,
+html[data-theme="constructivist"] .match-timer,
+html[data-theme="constructivist"] .hint,
+html[data-theme="constructivist"] .score-panel,
+html[data-theme="constructivist"] .keys-info-panel {
+  border-radius: 0 !important;
+  border: 2px solid #0e1012 !important;
+  background: #1b1d1f !important;
+  color: #e8e6e1 !important;
+  box-shadow: 4px 4px 0 #d93829;
+}
+html[data-theme="constructivist"] .match-timer { top: 16px; right: 16px; left: auto; transform: none; }
+html[data-theme="constructivist"] .home-chat { right: auto; left: 16px; bottom: 210px; align-items: flex-start; }
+html[data-theme="constructivist"] .home-chat-panel { width: 260px; height: min(28vh, 220px); border-radius: 0; }
+html[data-theme="constructivist"] .game-rivals,
+html[data-theme="constructivist"] .game-fps,
+html[data-theme="constructivist"] .game-ping { color: #e8e6e1; text-shadow: 0 1px 0 #000; }
+html[data-theme="constructivist"] .slot.active { outline: 3px solid #d93829; }
+html[data-theme="constructivist"] .hotbar { gap: 0; }
+html[data-theme="constructivist"] .slot { margin: 0 -1px; }
+html[data-theme="constructivist"] .bar-name,
+html[data-theme="constructivist"] .bar-level { color: #1b1d1f; text-shadow: 0 1px 0 #e8e6e1; }
+
+/* ===========================================================================
+   2. COMMAND — open viewport, left rail, bottom dock, glass pills
+   =========================================================================== */
+html[data-theme="command"] {
+  --bg: #070d16; --text: #e8f4ff; --muted: #9fb4c9;
+  --accent: #38bdf8; --accent-soft: rgba(56,189,248,0.16);
+  --gold: #38bdf8; --gold-hi: #7dd3fc;
+  --gold-grad-vintage: linear-gradient(#f0f9ff, #38bdf8);
+  --gold-grad-btn-vintage: linear-gradient(#0ea5e9, #075985);
+  --bone-grad: linear-gradient(#f8fafc, #94a3b8);
+  --font-display: "Rajdhani", "IBM Plex Sans", sans-serif;
+  --font-head: "Rajdhani", sans-serif;
+  --font-body: "IBM Plex Sans", sans-serif;
+  --radius: 14px; --border-w: 1px;
+  --shadow: 0 18px 40px rgba(2,8,18,0.5);
+  --switcher-bg: rgba(10,16,26,0.82); --switcher-fg: #e8f4ff; --switcher-border: rgba(56,189,248,0.4);
+  color-scheme: dark;
+}
+html[data-theme="command"] body { background: #070d16; }
+html[data-theme="command"] .site-nav {
+  height: auto; padding: 16px 18px; background: transparent; pointer-events: none;
+}
+html[data-theme="command"] .site-nav > * { pointer-events: auto; }
+html[data-theme="command"] .site-nav-brand { position: fixed; top: 16px; left: 18px; }
+html[data-theme="command"] .site-nav-logo { height: 40px; }
+html[data-theme="command"] .site-nav-actions {
+  position: fixed; top: 16px; right: 18px;
+  padding: 6px 8px 6px 12px;
+  border-radius: 999px;
+  background: rgba(10,16,26,0.72);
+  border: 1px solid rgba(56,189,248,0.35);
+  backdrop-filter: blur(14px);
+}
+html[data-theme="command"] .nav-connect-btn,
+html[data-theme="command"] .nav-profile-btn {
+  border-radius: 999px; background: #38bdf8; color: #041018; border: 0;
+}
+html[data-theme="command"] .nav-menu { border-radius: 14px; background: rgba(10,16,26,0.92); }
+
+html[data-theme="command"] .home-screen {
+  display: block;
+  background: transparent;
+}
+html[data-theme="command"] .hero-section {
+  padding: 120px 28px 0;
+  align-items: center;
+}
+html[data-theme="command"] .hero-big-gulag {
+  font-size: clamp(3.4rem, 9vw, 7rem);
+  letter-spacing: 0.18em;
+}
+html[data-theme="command"] .hero-tagline {
+  border-radius: 999px;
+  background: rgba(10,16,26,0.62);
+  border: 1px solid rgba(56,189,248,0.28);
+  backdrop-filter: blur(12px);
+}
+html[data-theme="command"] .home-actions {
+  position: absolute;
+  left: 0; right: 0; bottom: 28px;
+  margin: 0 auto;
+  transform: none;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 999px;
+  background: rgba(10,16,26,0.92);
+  border: 1px solid rgba(56,189,248,0.35);
+  backdrop-filter: none;
+  width: max-content;
+  max-width: calc(100vw - 120px);
+  z-index: 8;
+}
+html[data-theme="command"] .home-actions-row { display: contents; }
+html[data-theme="command"] .home-btn { border-radius: 999px; min-width: 0; height: 42px; }
+html[data-theme="command"] .home-btn-hero {
+  order: -1; min-width: 180px; height: 48px;
+  background: #38bdf8; color: #041018; border: 0; box-shadow: none;
+}
+html[data-theme="command"] .home-btn-hero::after { display: none; }
+html[data-theme="command"] #demoBtn { order: 0; }
+html[data-theme="command"] #howToPlayBtn,
+html[data-theme="command"] #homeLeaderboardBtn,
+html[data-theme="command"] #whitepaperBtn {
+  position: fixed;
+  left: 16px;
+  width: 168px;
+  height: 40px;
+  border-radius: 10px;
+  background: rgba(10,16,26,0.72);
+  border: 1px solid rgba(56,189,248,0.28);
+  color: #e8f4ff;
+  backdrop-filter: blur(12px);
+  justify-content: flex-start;
+  padding: 0 14px;
+  z-index: 20;
+}
+html[data-theme="command"] #howToPlayBtn { top: 120px; }
+html[data-theme="command"] #homeLeaderboardBtn { top: 168px; }
+html[data-theme="command"] #whitepaperBtn { top: 216px; }
+html[data-theme="command"] .info-strip {
+  position: fixed; left: 16px; right: auto; top: 270px; bottom: auto;
+  width: 168px; flex-direction: column;
+  background: transparent; border: 0; backdrop-filter: none;
+}
+html[data-theme="command"] .info-tile {
+  display: none;
+}
+html[data-theme="command"] .info-tile-online,
+html[data-theme="command"] .info-tile-multiplier {
+  display: flex; border: 1px solid rgba(56,189,248,0.25);
+  border-radius: 10px; margin-bottom: 8px;
+  background: rgba(10,16,26,0.62);
+}
+
+html[data-theme="command"] .pvp-lobby { background: rgba(4,8,16,0.55); }
+html[data-theme="command"] .pvp-lobby-card,
+html[data-theme="command"] .game-over-card,
+html[data-theme="command"] .panel {
+  border-radius: 18px;
+  background: rgba(10,16,26,0.82);
+  border: 1px solid rgba(56,189,248,0.35);
+  backdrop-filter: blur(16px);
+  color: #e8f4ff;
+}
+html[data-theme="command"] .pvp-lobby-card { max-width: 420px; }
+html[data-theme="command"] .pvp-size-grid { grid-template-columns: 1fr; }
+html[data-theme="command"] .overlay { background: rgba(4,8,16,0.5); }
+
+html[data-theme="command"] .gear,
+html[data-theme="command"] .mute-btn,
+html[data-theme="command"] .raider-count-ctrl,
+html[data-theme="command"] .slot,
+html[data-theme="command"] .wpanel,
+html[data-theme="command"] .match-timer,
+html[data-theme="command"] .hint,
+html[data-theme="command"] .game-minimap {
+  border-radius: 999px !important;
+  background: rgba(10,16,26,0.72) !important;
+  border: 1px solid rgba(56,189,248,0.35) !important;
+  color: #e8f4ff !important;
+  backdrop-filter: blur(12px);
+}
+html[data-theme="command"] .slot,
+html[data-theme="command"] .wpanel,
+html[data-theme="command"] .game-minimap { border-radius: 14px !important; }
+html[data-theme="command"] .hotbar { gap: 10px; }
+html[data-theme="command"] .slot.active { box-shadow: 0 0 0 2px #38bdf8, 0 0 16px rgba(56,189,248,0.45); }
+html[data-theme="command"] .match-timer { color: #f59e0b !important; }
+html[data-theme="command"] .bar-name,
+html[data-theme="command"] .bar-level { color: #e8f4ff; text-shadow: 0 1px 3px #000; }
+
+/* ===========================================================================
+   3. DOSSIER — manila folder, tabs, 2-column briefing
+   =========================================================================== */
+html[data-theme="dossier"] {
+  --bg: #e8dec8; --text: #181512; --muted: #3d342c;
+  --accent: #c8372d; --accent-soft: rgba(200,55,45,0.14);
+  --gold: #181512; --gold-hi: #c8372d;
+  --font-display: "Special Elite", "Courier New", monospace;
+  --font-head: "Special Elite", "Courier New", monospace;
+  --font-body: "IBM Plex Mono", ui-monospace, monospace;
+  --radius: 0px; --border-w: 2.5px;
+  --shadow: 5px 5px 0 #181512;
+  --switcher-bg: #f3ecdc; --switcher-fg: #181512; --switcher-border: #181512;
+  color-scheme: light;
+}
+html[data-theme="dossier"] body { background: #cbb892; color: #181512; }
+html[data-theme="dossier"] .site-nav {
+  background: transparent; height: 56px;
+}
+html[data-theme="dossier"] .site-nav-logo { filter: none; }
+html[data-theme="dossier"] .nav-hamburger span { background: #181512; }
+html[data-theme="dossier"] .nav-connect-btn {
+  background: #c8372d; color: #f3ecdc; border: 2.5px solid #181512; border-radius: 0;
+  box-shadow: 3px 3px 0 #181512;
+}
+html[data-theme="dossier"] .x-nav { color: #181512; }
+
+html[data-theme="dossier"] .home-chat { right: auto; left: 12px; bottom: 16px; align-items: flex-start; }
+html[data-theme="dossier"] .home-chat-panel { width: 200px; height: min(42vh, 320px); border-radius: 0; }
+html[data-theme="dossier"] .home-screen {
+  display: grid;
+  grid-template-columns: 1.15fr 0.85fr;
+  grid-template-rows: auto 1fr auto;
+  width: min(860px, calc(100vw - 280px));
+  height: min(760px, calc(100dvh - 88px));
+  left: 50%; top: 68px; right: auto;
+  transform: translateX(-50%);
+  background: #f3ecdc;
+  border: 2.5px solid #181512;
+  box-shadow: 8px 8px 0 #181512;
+  padding: 0;
+  z-index: 7;
+}
+html[data-theme="dossier"] .theme-folder-tabs {
+  display: flex; grid-column: 1 / -1; gap: 0;
+  border-bottom: 2.5px solid #181512;
+  pointer-events: auto;
+}
+html[data-theme="dossier"] .theme-folder-tab {
+  padding: 10px 18px;
+  border-right: 2.5px solid #181512;
+  background: #e8dec8;
+  color: #181512;
+  font-family: "Special Elite", monospace;
+  letter-spacing: 0.12em;
+  font-size: 0.78rem;
+}
+html[data-theme="dossier"] .theme-folder-tab.is-active { background: #f3ecdc; }
+html[data-theme="dossier"] .hero-section {
+  grid-column: 1; grid-row: 2;
+  align-items: flex-start; justify-content: flex-start;
+  padding: 22px 24px; text-align: left;
+}
+html[data-theme="dossier"] .hero-title-block { align-items: flex-start; }
+html[data-theme="dossier"] .hero-big-the,
+html[data-theme="dossier"] .hero-big-gulag,
+html[data-theme="dossier"] .hero-stat-value {
+  color: #181512; -webkit-text-fill-color: #181512;
+  background: none; filter: none;
+  -webkit-background-clip: border-box; background-clip: border-box;
+}
+html[data-theme="dossier"] .hero-big-gulag { font-size: clamp(2.8rem, 6vw, 4.6rem); letter-spacing: 0.04em; }
+html[data-theme="dossier"] .hero-beta {
+  background: #c8372d; color: #f3ecdc; border: 2px solid #181512; border-radius: 0;
+}
+html[data-theme="dossier"] .hero-tagline {
+  width: 100%; margin: 16px 0 0; text-align: left;
+  background: #fffaf0; border: 2.5px solid #181512; border-radius: 0;
+  box-shadow: 4px 4px 0 #181512;
+}
+html[data-theme="dossier"] .hero-subtitle { justify-content: flex-start; color: #c8372d; }
+html[data-theme="dossier"] .hero-subtitle::before,
+html[data-theme="dossier"] .hero-subtitle::after { display: none; }
+html[data-theme="dossier"] .hero-stat { text-align: left; }
+html[data-theme="dossier"] .hero-stat-label { color: #3d342c; }
+
+html[data-theme="dossier"] .home-actions {
+  grid-column: 2; grid-row: 2;
+  margin: 22px 22px 12px 8px;
+  padding: 18px;
+  background: #fffaf0;
+  border: 2.5px solid #181512;
+  box-shadow: 5px 5px 0 #181512;
+  justify-content: flex-start;
+}
+html[data-theme="dossier"] .home-actions::before {
+  content: "APPROVED FOR DEPLOYMENT";
+  display: block;
+  margin-bottom: 12px;
+  color: #c8372d;
+  letter-spacing: 0.14em;
+  font-size: 0.72rem;
+  border: 2px solid #c8372d;
+  padding: 6px 8px;
+  transform: rotate(-2deg);
+}
+html[data-theme="dossier"] .home-actions-row { flex-direction: column; width: 100%; }
+html[data-theme="dossier"] .home-btn {
+  width: 100%; border-radius: 0; min-width: 0;
+  border: 2.5px solid #181512;
+  box-shadow: 3px 3px 0 #181512;
+}
+html[data-theme="dossier"] .home-btn-hero {
+  background: #c8372d; color: #f3ecdc; height: 56px;
+}
+html[data-theme="dossier"] .home-btn-hero::after { display: none; }
+html[data-theme="dossier"] .home-btn-secondary {
+  background: #f3ecdc; color: #181512;
+}
+html[data-theme="dossier"] .info-strip {
+  grid-column: 1 / -1; grid-row: 3;
+  background: #e8dec8; border-top: 2.5px solid #181512;
+}
+html[data-theme="dossier"] .info-strip { min-height: 64px; height: 64px; align-items: center; overflow: hidden; }
+html[data-theme="dossier"] .info-tile { min-width: 0; height: 64px; padding: 4px 6px; justify-content: center; }
+html[data-theme="dossier"] .info-tile-icon { width: 18px; height: 18px; }
+html[data-theme="dossier"] .info-tile-desc { display: none; }
+html[data-theme="dossier"] .info-tile-label,
+html[data-theme="dossier"] .info-tile-desc,
+html[data-theme="dossier"] .info-tile-multi,
+html[data-theme="dossier"] .info-tile-icon { color: #181512 !important; }
+
+html[data-theme="dossier"] .pvp-lobby { background: rgba(24,21,18,0.4); }
+html[data-theme="dossier"] .pvp-lobby-card,
+html[data-theme="dossier"] .game-over-card,
+html[data-theme="dossier"] .panel {
+  border-radius: 0; border: 2.5px solid #181512;
+  background: #f3ecdc; color: #181512;
+  box-shadow: 6px 6px 0 #181512;
+}
+html[data-theme="dossier"] .pvp-lobby-card {
+  display: grid; grid-template-columns: 1fr 1fr; text-align: left; max-width: 680px;
+}
+html[data-theme="dossier"] .panel-head { background: #e8dec8; color: #181512; }
+html[data-theme="dossier"] .panel .row,
+html[data-theme="dossier"] .panel .row .k,
+html[data-theme="dossier"] .pvp-lobby-status { color: #181512; }
+html[data-theme="dossier"] .overlay { background: rgba(24,21,18,0.35); }
+
+html[data-theme="dossier"] .gear,
+html[data-theme="dossier"] .mute-btn,
+html[data-theme="dossier"] .slot,
+html[data-theme="dossier"] .wpanel,
+html[data-theme="dossier"] .game-minimap,
+html[data-theme="dossier"] .match-timer,
+html[data-theme="dossier"] .hint,
+html[data-theme="dossier"] .raider-count-ctrl {
+  border-radius: 0 !important;
+  background: #f3ecdc !important;
+  color: #181512 !important;
+  border: 2.5px solid #181512 !important;
+  box-shadow: 3px 3px 0 #181512;
+}
+html[data-theme="dossier"] .slot-icon,
+html[data-theme="dossier"] .wp-icon { filter: brightness(0); }
+html[data-theme="dossier"] .bar-name,
+html[data-theme="dossier"] .bar-level { color: #181512; text-shadow: 0 1px 0 #f3ecdc; }
+html[data-theme="dossier"] .game-rivals,
+html[data-theme="dossier"] .game-fps,
+html[data-theme="dossier"] .game-ping { color: #181512; }
+
+/* ===========================================================================
+   4. RETRO OS — menu bar, window, numbered command rail
+   =========================================================================== */
+html[data-theme="retro-os"] {
+  --bg: #008080; --text: #000; --muted: #222;
+  --accent: #000080; --accent-soft: rgba(0,0,128,0.12);
+  --font-display: "VT323", "Share Tech Mono", monospace;
+  --font-head: "VT323", "Share Tech Mono", monospace;
+  --font-body: "Share Tech Mono", ui-monospace, monospace;
+  --radius: 0px; --border-w: 2px;
+  --shadow: 2px 2px 0 #000;
+  --switcher-bg: #c0c0c0; --switcher-fg: #000; --switcher-border: #000;
+  color-scheme: light;
+}
+html[data-theme="retro-os"] body { background: #008080; color: #000; }
+html[data-theme="retro-os"] .home-chat { left: auto; right: 12px; bottom: 16px; align-items: flex-end; }
+html[data-theme="retro-os"] .home-chat-panel { width: 200px; height: min(42vh, 320px); border-radius: 0; }
+html[data-theme="retro-os"] .site-nav {
+  height: 28px; padding: 0 8px;
+  background: #c0c0c0;
+  border-bottom: 2px solid #fff;
+  box-shadow: inset 0 -1px 0 #808080;
+}
+html[data-theme="retro-os"] .site-nav-logo { height: 20px; }
+html[data-theme="retro-os"] .nav-connect-btn,
+html[data-theme="retro-os"] .nav-profile-btn {
+  height: 22px; padding: 0 8px; border-radius: 0;
+  background: #c0c0c0; color: #000;
+  border: 2px solid; border-color: #fff #808080 #808080 #fff;
+  font-size: 14px;
+}
+html[data-theme="retro-os"] .nav-hamburger span { background: #000; }
+html[data-theme="retro-os"] .x-nav { color: #000; }
+
+html[data-theme="retro-os"] .home-screen {
+  display: grid;
+  grid-template-columns: 240px 1fr;
+  grid-template-rows: 28px 1fr auto;
+  width: min(860px, calc(100vw - 280px));
+  height: min(620px, calc(100dvh - 90px));
+  left: 50%; top: 56px; right: auto;
+  transform: translateX(-50%);
+  background: #c0c0c0;
+  border: 2px solid; border-color: #fff #000 #000 #fff;
+  box-shadow: 2px 2px 0 #000;
+}
+html[data-theme="retro-os"] .theme-os-titlebar {
+  display: flex; grid-column: 1 / -1;
+  align-items: center; justify-content: space-between;
+  padding: 0 8px;
+  background: #000080; color: #fff;
+  font-family: "VT323", monospace; font-size: 20px;
+}
+html[data-theme="retro-os"] .hero-section {
+  grid-column: 2; grid-row: 2;
+  padding: 18px; align-items: flex-start; justify-content: flex-start;
+  background: #fff; margin: 8px 8px 8px 0;
+  border: 2px solid; border-color: #808080 #fff #fff #808080;
+}
+html[data-theme="retro-os"] .hero-title-block { align-items: flex-start; }
+html[data-theme="retro-os"] .hero-big-the,
+html[data-theme="retro-os"] .hero-big-gulag,
+html[data-theme="retro-os"] .hero-stat-value {
+  color: #000080; -webkit-text-fill-color: #000080;
+  background: none; filter: none;
+}
+html[data-theme="retro-os"] .hero-big-gulag { font-size: clamp(3rem, 7vw, 5.2rem); }
+html[data-theme="retro-os"] .hero-tagline {
+  width: 100%; margin: 12px 0 0; text-align: left;
+  background: #c0c0c0; border: 2px solid; border-color: #808080 #fff #fff #808080;
+  border-radius: 0;
+}
+html[data-theme="retro-os"] .hero-subtitle { color: #000; justify-content: flex-start; }
+html[data-theme="retro-os"] .hero-stat-label { color: #222; }
+html[data-theme="retro-os"] .hero-beta { border-radius: 0; background: #000080; color: #fff; }
+
+html[data-theme="retro-os"] .home-actions {
+  grid-column: 1; grid-row: 2 / span 2;
+  padding: 10px 8px; gap: 6px;
+  background: #c0c0c0;
+  counter-reset: cmd;
+}
+html[data-theme="retro-os"] .home-actions-row { flex-direction: column; width: 100%; gap: 6px; }
+html[data-theme="retro-os"] .home-btn {
+  width: 100%; min-width: 0; height: 36px; border-radius: 0;
+  justify-content: flex-start; padding: 0 8px;
+  background: #c0c0c0; color: #000;
+  border: 2px solid; border-color: #fff #808080 #808080 #fff;
+  font-size: 18px; letter-spacing: 0.04em;
+  counter-increment: cmd;
+}
+html[data-theme="retro-os"] .home-btn::before {
+  content: counter(cmd, decimal-leading-zero) " ";
+  margin-right: 6px;
+}
+html[data-theme="retro-os"] .home-btn-hero {
+  background: #000080; color: #fff; height: 42px;
+  border-color: #fff #000 #000 #fff;
+}
+html[data-theme="retro-os"] .home-btn-hero::after { display: none; }
+html[data-theme="retro-os"] .info-strip {
+  grid-column: 2; grid-row: 3;
+  background: #c0c0c0; border-top: 2px solid #808080;
+}
+html[data-theme="retro-os"] .info-strip { min-height: 78px; }
+html[data-theme="retro-os"] .info-tile { min-width: 0; padding: 6px 4px; }
+html[data-theme="retro-os"] .info-tile-desc { display: none; }
+html[data-theme="retro-os"] .info-tile-label,
+html[data-theme="retro-os"] .info-tile-desc,
+html[data-theme="retro-os"] .info-tile-multi,
+html[data-theme="retro-os"] .info-tile-icon { color: #000 !important; opacity: 1; }
+
+html[data-theme="retro-os"] .pvp-lobby { background: rgba(0,0,0,0.25); }
+html[data-theme="retro-os"] .pvp-lobby-card,
+html[data-theme="retro-os"] .game-over-card,
+html[data-theme="retro-os"] .panel {
+  border-radius: 0;
+  background: #c0c0c0; color: #000;
+  border: 2px solid; border-color: #fff #000 #000 #fff;
+  box-shadow: 2px 2px 0 #000;
+}
+html[data-theme="retro-os"] .panel-head { background: #000080; color: #fff; }
+html[data-theme="retro-os"] .panel .row,
+html[data-theme="retro-os"] .panel .row .k { color: #000; }
+html[data-theme="retro-os"] .pvp-size-grid { grid-template-columns: 1fr; }
+html[data-theme="retro-os"] .overlay { background: rgba(0,0,0,0.2); }
+
+html[data-theme="retro-os"] .gear,
+html[data-theme="retro-os"] .mute-btn,
+html[data-theme="retro-os"] .slot,
+html[data-theme="retro-os"] .wpanel,
+html[data-theme="retro-os"] .game-minimap,
+html[data-theme="retro-os"] .match-timer,
+html[data-theme="retro-os"] .hint,
+html[data-theme="retro-os"] .raider-count-ctrl {
+  border-radius: 0 !important;
+  background: #c0c0c0 !important;
+  color: #000 !important;
+  border: 2px solid !important;
+  border-color: #fff #000 #000 #fff !important;
+  box-shadow: none;
+}
+html[data-theme="retro-os"] .slot-icon,
+html[data-theme="retro-os"] .wp-icon { filter: brightness(0); }
+html[data-theme="retro-os"] .hint { top: 8px; }
+html[data-theme="retro-os"] .match-timer { top: 8px; }
+html[data-theme="retro-os"] .bar-name,
+html[data-theme="retro-os"] .bar-level { color: #000; text-shadow: 0 1px 0 #fff; }
+html[data-theme="retro-os"] .game-rivals,
+html[data-theme="retro-os"] .game-fps,
+html[data-theme="retro-os"] .game-ping { color: #000; }
+
+/* ===========================================================================
+   5. MONOLITH — gallery whitespace, four-corner nav, serif column
+   =========================================================================== */
+html[data-theme="monolith"] {
+  --bg: #0c0b0e; --text: #f5efe0; --muted: #cbbfa6;
+  --accent: #d4af37; --accent-soft: rgba(212,175,55,0.14);
+  --gold: #d4af37; --gold-hi: #f0d78c;
+  --font-display: "Cormorant Garamond", "Cinzel", serif;
+  --font-head: "Cinzel", serif;
+  --font-body: "Source Sans 3", sans-serif;
+  --radius: 0px; --border-w: 1px;
+  --shadow: none;
+  --switcher-bg: transparent; --switcher-fg: #f5efe0; --switcher-border: rgba(212,175,55,0.55);
+  color-scheme: dark;
+}
+html[data-theme="monolith"] body { background: #0c0b0e; }
+html[data-theme="monolith"] .site-nav {
+  height: auto; padding: 22px 28px; background: transparent;
+}
+html[data-theme="monolith"] .site-nav-logo { height: 28px; opacity: 0.85; }
+html[data-theme="monolith"] .nav-connect-btn,
+html[data-theme="monolith"] .nav-profile-btn {
+  background: transparent; color: #f5efe0;
+  border: 0; border-bottom: 1px solid #d4af37; border-radius: 0;
+  letter-spacing: 0.22em;
+}
+html[data-theme="monolith"] .nav-hamburger span { background: #d4af37; }
+html[data-theme="monolith"] .nav-menu {
+  background: #0c0b0e; border: 1px solid rgba(212,175,55,0.4); border-radius: 0;
+}
+
+html[data-theme="monolith"] .home-screen {
+  display: flex; flex-direction: column;
+  align-items: center; justify-content: center;
+  background: transparent;
+  padding: 80px 24px 40px;
+}
+html[data-theme="monolith"] .theme-mono-kicker {
+  display: block;
+  font-family: "Cinzel", serif;
+  letter-spacing: 0.42em;
+  font-size: 0.62rem;
+  color: #d4af37;
+  margin-bottom: 18px;
+}
+html[data-theme="monolith"] .hero-section { flex: 0 0 auto; }
+html[data-theme="monolith"] .hero-big-the {
+  font-family: "Cinzel", serif;
+  letter-spacing: 0.7em; font-size: 0.85rem; color: #d4af37;
+  -webkit-text-fill-color: #d4af37; background: none; filter: none;
+}
+html[data-theme="monolith"] .hero-section {
+  padding: 18px 28px 8px;
+  background: rgba(12, 11, 14, 0.55);
+}
+html[data-theme="monolith"] .hero-big-gulag {
+  font-family: "Cormorant Garamond", serif;
+  font-weight: 500;
+  font-size: clamp(4.5rem, 12vw, 8.5rem);
+  letter-spacing: 0.22em;
+  color: #f5efe0; -webkit-text-fill-color: #f5efe0;
+  background: none; filter: none;
+  text-shadow: 0 2px 18px rgba(0,0,0,0.85);
+}
+html[data-theme="monolith"] .hero-beta {
+  background: transparent; color: #d4af37; border: 0; letter-spacing: 0.4em;
+}
+html[data-theme="monolith"] .hero-tagline {
+  background: rgba(12, 11, 14, 0.72); border: 0; border-top: 1px solid rgba(212,175,55,0.45);
+  border-bottom: 1px solid rgba(212,175,55,0.45);
+  box-shadow: none; backdrop-filter: none;
+  max-width: 520px;
+}
+html[data-theme="monolith"] .hero-subtitle { color: #f0d78c; letter-spacing: 0.4em; text-shadow: 0 1px 8px #000; }
+html[data-theme="monolith"] .hero-stat-label { color: #cbbfa6; }
+html[data-theme="monolith"] .hero-stat-value {
+  color: #f5efe0; -webkit-text-fill-color: #f5efe0; background: none; filter: none;
+  font-family: "Cormorant Garamond", serif;
+}
+html[data-theme="monolith"] .home-actions {
+  padding: 28px 0 0; gap: 14px;
+}
+html[data-theme="monolith"] .home-btn {
+  background: transparent; border: 0; min-width: 220px;
+  letter-spacing: 0.32em; color: #f5efe0;
+}
+html[data-theme="monolith"] .home-btn-hero {
+  border: 1px solid #d4af37; color: #f5efe0; height: 52px;
+  background: rgba(12, 11, 14, 0.55); box-shadow: none;
+}
+html[data-theme="monolith"] .home-btn-hero::after { display: none; }
+html[data-theme="monolith"] .home-actions-row {
+  position: fixed; right: 24px; bottom: 24px;
+  flex-direction: column; align-items: flex-end; gap: 6px;
+}
+html[data-theme="monolith"] .home-btn-secondary {
+  min-width: 0; height: auto; padding: 2px 0;
+  color: #f5efe0; font-size: 0.72rem;
+  text-shadow: 0 1px 6px #000;
+}
+html[data-theme="monolith"] .hero-tagline {
+  background: rgba(12, 11, 14, 0.72);
+}
+html[data-theme="monolith"] .info-strip {
+  display: none;
+}
+html[data-theme="monolith"] .home-chat { right: auto; left: 16px; bottom: 168px; align-items: flex-start; }
+html[data-theme="monolith"] .home-chat-panel { width: 280px; height: min(40vh, 300px); }
+
+html[data-theme="monolith"] .pvp-lobby { background: rgba(12,11,14,0.72); }
+html[data-theme="monolith"] .pvp-lobby-card,
+html[data-theme="monolith"] .game-over-card,
+html[data-theme="monolith"] .panel {
+  border-radius: 0;
+  background: #0c0b0e; color: #f5efe0;
+  border: 1px solid rgba(212,175,55,0.45);
+  box-shadow: none;
+  max-width: 380px;
+}
+html[data-theme="monolith"] .panel-head {
+  background: transparent; color: #d4af37;
+  border-bottom: 1px solid rgba(212,175,55,0.35);
+  letter-spacing: 0.28em;
+}
+html[data-theme="monolith"] .overlay { background: rgba(12,11,14,0.7); }
+
+html[data-theme="monolith"] .gear,
+html[data-theme="monolith"] .mute-btn,
+html[data-theme="monolith"] .slot,
+html[data-theme="monolith"] .wpanel,
+html[data-theme="monolith"] .game-minimap,
+html[data-theme="monolith"] .match-timer,
+html[data-theme="monolith"] .hint,
+html[data-theme="monolith"] .raider-count-ctrl {
+  border-radius: 0 !important;
+  background: transparent !important;
+  color: #f5efe0 !important;
+  border: 1px solid rgba(212,175,55,0.45) !important;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+html[data-theme="monolith"] .hotbar { gap: 14px; }
+html[data-theme="monolith"] .slot { width: 46px; height: 46px; }
+html[data-theme="monolith"] .slot.active { border-color: #d4af37 !important; }
+html[data-theme="monolith"] .match-timer { letter-spacing: 0.28em; font-weight: 500; }
+html[data-theme="monolith"] .bar-name,
+html[data-theme="monolith"] .bar-level { color: #f5efe0; text-shadow: 0 1px 3px #000; }
+html[data-theme="monolith"] .game-rivals,
+html[data-theme="monolith"] .game-fps,
+html[data-theme="monolith"] .game-ping { color: #cbbfa6; }
+
+/* Mode picker: same three sizes, different panel architecture per theme. */
+html[data-theme="constructivist"] .pvp-size-grid { grid-template-columns: 1fr; gap: 0; }
+html[data-theme="constructivist"] .pvp-size-btn {
+  border-radius: 0; border: 0; border-bottom: 2px solid #0e1012;
+  background: #26292c; color: #e8e6e1; justify-content: flex-start;
+}
+html[data-theme="command"] .pvp-size-grid { grid-template-columns: 1fr; gap: 8px; }
+html[data-theme="command"] .pvp-size-btn {
+  border-radius: 999px; background: rgba(10,16,26,0.8);
+  border: 1px solid rgba(56,189,248,0.35); color: #e8f4ff;
+}
+html[data-theme="dossier"] .pvp-size-grid { grid-template-columns: 1fr; }
+html[data-theme="dossier"] .pvp-size-btn {
+  border-radius: 0; background: #fffaf0; color: #181512;
+  border: 2.5px solid #181512; box-shadow: 3px 3px 0 #181512;
+}
+html[data-theme="retro-os"] .pvp-size-grid { grid-template-columns: 1fr; }
+html[data-theme="retro-os"] .pvp-size-btn {
+  border-radius: 0; background: #c0c0c0; color: #000;
+  border: 2px solid; border-color: #fff #808080 #808080 #fff;
+}
+html[data-theme="monolith"] .pvp-size-grid { grid-template-columns: 1fr; gap: 16px; }
+html[data-theme="monolith"] .pvp-size-btn {
+  border-radius: 0; background: transparent; color: #f5efe0;
+  border: 0; border-bottom: 1px solid rgba(212,175,55,0.45);
+  letter-spacing: 0.22em;
+}
+
+/* Shared modal/button token cleanup so leftover crimson chrome does not leak. */
+html[data-theme] .home-btn-hero { text-shadow: none; }
+html[data-theme] .panel,
+html[data-theme] .pvp-lobby-card,
+html[data-theme] .game-over-card { font-family: var(--font-head); }
+
+@media (max-width: 860px) {
+  html[data-theme="constructivist"] .home-screen,
+  html[data-theme="dossier"] .home-screen,
+  html[data-theme="retro-os"] .home-screen {
+    display: flex; flex-direction: column;
+    width: 100%; height: 100dvh; left: 0; top: 0; transform: none;
+    grid-template-columns: none;
+  }
+  html[data-theme="constructivist"] .home-actions,
+  html[data-theme="dossier"] .home-actions,
+  html[data-theme="retro-os"] .home-actions {
+    border: 0; width: 100%;
+  }
+  html[data-theme="command"] #howToPlayBtn,
+  html[data-theme="command"] #homeLeaderboardBtn,
+  html[data-theme="command"] #whitepaperBtn,
+  html[data-theme="command"] .info-strip {
+    position: static; width: auto;
+  }
+  html[data-theme="command"] .home-actions {
+    position: absolute; left: 0; right: 0; margin: 0 auto; transform: none;
+    flex-wrap: wrap; border-radius: 16px;
+  }
+  html[data-theme="monolith"] .home-actions-row {
+    position: static; align-items: center;
+  }
+  html[data-theme="monolith"] .info-strip { display: flex; }
+}

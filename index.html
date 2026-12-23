@@ -1,15 +1,30 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="constructivist">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <meta name="gulag-e2e-check" content="pr-pipeline-test-2026-12-23" />
 <title>The Gulag — Last One Standing</title>
 <link rel="icon" type="image/png" href="/logo.png" />
+<script>
+  // Apply the saved UI theme before first paint so the landing screen never
+  // flashes the previous look. Invalid / missing values fall back to constructivist.
+  (function () {
+    var allowed = { constructivist: 1, command: 1, dossier: 1, "retro-os": 1, monolith: 1 };
+    var theme = "constructivist";
+    try {
+      var stored = localStorage.getItem("gulag_ui_theme");
+      if (allowed[stored]) theme = stored;
+    } catch (e) {}
+    document.documentElement.dataset.theme = theme;
+    document.documentElement.style.colorScheme = (theme === "dossier" || theme === "retro-os") ? "light" : "dark";
+  })();
+</script>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link href="https://fonts.googleapis.com/css2?family=Black+Ops+One&family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=Oswald:wght@400;500;600;700&family=Rajdhani:wght@500;600;700&display=swap" rel="stylesheet" />
+<link href="https://fonts.googleapis.com/css2?family=Black+Ops+One&family=Cinzel:wght@500;600;700&family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=Oswald:wght@400;500;600;700&family=Rajdhani:wght@500;600;700&family=Share+Tech+Mono&family=Source+Sans+3:wght@400;600;700&family=Special+Elite&family=VT323&display=swap" rel="stylesheet" />
 <link rel="stylesheet" href="./src/styles.css" />
+<link rel="stylesheet" href="./src/themes.css" />
 <script>
   // Always land at the top on load — never restore a mid-page scroll position
   // from a previous visit. scrollRestoration covers normal reloads; the

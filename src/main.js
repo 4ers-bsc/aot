@@ -13,7 +13,10 @@ import { initHomeTutorial } from "./tutorial.js";
 import { initAdmin } from "./admin.js";
 import { initHomeChat } from "./chat.js";
 import { APPEARANCE_PRESETS } from "./appearance.js";
+import { initThemeSwitcher } from "./theme.js";
+import "./themes.css";
 
+initThemeSwitcher();
 mountViews();
 initHomeAnimations();
 // First-visit walkthrough — shows once when the home page loads (reveals after

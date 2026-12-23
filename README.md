@@ -57,11 +57,14 @@ network" prompt — the cluster follows the RPC endpoint the app uses.
 
 ## Theme
 
-The website UI is **black and red only**: every colour sits on one crimson
-ramp (hue 356°) — black surfaces, red accents and red-tinted off-whites for
-text. The tokens live at the top of `src/styles.css`; the legacy `--gold-*`
-names are kept for compatibility but hold reds. The 3D arena keeps its
-original palette, except the river, which is blood-red.
+The website UI ships **five switchable layout architectures**, chosen from
+the bottom-left dropdown and remembered in `localStorage` (`gulag_ui_theme`):
+**Constructivist** (asymmetric poster), **Command** (esports deck),
+**Dossier** (classified folder), **Retro OS** (desktop windowing), and
+**Monolith** (editorial gallery). Switching is live — no reload — and
+restyles Home, Lobby, modals, and HUD chrome only. The 3D arena is
+identical to `main` on every theme. Registry: `src/config/themes.js`;
+layout CSS: `src/themes.css`. Gameplay, weapons, and Solana flows are unchanged.
 
 > The escrow account must also hold a little **SOL** to pay transaction fees and
 > the one-time rent when a winner's token account has to be created.

@@ -3,6 +3,13 @@ export const html = `
        info strip keep their natural height) so the bands can never overlap,
        whatever the viewport size. -->
   <div class="home-screen">
+  <div class="theme-folder-tabs" role="tablist" aria-label="Dossier sections">
+    <button type="button" class="theme-folder-tab is-active" data-folder-tab="mission">MISSION</button>
+    <button type="button" class="theme-folder-tab" data-folder-tab="stakes">STAKES</button>
+    <button type="button" class="theme-folder-tab" data-folder-tab="deploy">DEPLOY</button>
+  </div>
+  <div class="theme-os-titlebar" aria-hidden="true"><span>THE_GULAG.EXE</span><span>▢ ▣ ×</span></div>
+  <div class="theme-mono-kicker" aria-hidden="true">EST. ARENA · LAST ONE STANDING</div>
   <!-- ===== Hero ===== -->
   <section class="hero-section">
     <div class="hero-title-block">
