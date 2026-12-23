@@ -2,7 +2,7 @@ export const html = `
   <!-- Landing chrome is one full-viewport flex column (hero grows, actions +
        info strip keep their natural height) so the bands can never overlap,
        whatever the viewport size. -->
-  <div class="home-screen">
+  <div class="home-screen" data-home-version="1">
   <!-- ===== Hero ===== -->
   <section class="hero-section">
     <div class="hero-title-block">
@@ -41,6 +41,25 @@ export const html = `
       <button class="home-btn home-btn-secondary" id="whitepaperBtn" type="button">WHITEPAPER</button>
     </div>
   </div>
+
+  <!-- Home 2p/5p picker — shown on versions that keep mode choice on the
+       landing screen. Same join gates as the Choose Battle overlay. -->
+  <aside class="home-mode-panel" id="homeModePanel" aria-label="Match size">
+    <div class="home-mode-kicker">MATCH SIZE</div>
+    <div class="home-mode-grid">
+      <button class="home-mode-btn" type="button" data-home-size="2">
+        <span class="home-mode-num">2</span>
+        <span class="home-mode-label">Duel</span>
+        <span class="home-mode-waiting" id="homeWaiting2"></span>
+      </button>
+      <button class="home-mode-btn" type="button" data-home-size="5">
+        <span class="home-mode-num">5</span>
+        <span class="home-mode-label">Skirmish</span>
+        <span class="home-mode-waiting" id="homeWaiting5"></span>
+      </button>
+    </div>
+    <div class="home-mode-meta">2-player and 5-player · 20 rooms each</div>
+  </aside>
 
   <!-- ===== Info strip ===== -->
   <div class="info-strip">
@@ -187,4 +206,16 @@ export const html = `
     <span class="scroll-cue-text">SCROLL</span>
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
   </button>
+
+  <!-- Preview switcher: live-compare five home compositions. Hidden in-match. -->
+  <label class="home-version-switch" for="homeVersionSelect">
+    <span class="home-version-label">HOME</span>
+    <select id="homeVersionSelect" aria-label="Home page version">
+      <option value="1">V1 · Centered Citadel</option>
+      <option value="2">V2 · Split Arena</option>
+      <option value="3">V3 · Command Dock</option>
+      <option value="4">V4 · Monumental Poster</option>
+      <option value="5">V5 · Combat Deck</option>
+    </select>
+  </label>
 `;

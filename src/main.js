@@ -9,12 +9,14 @@ import { createArenaGame } from "./game.js";
 import { escapeHtml, tokensFromRaw, formatTokens } from "./utils.js";
 import { mountViews } from "./views/index.js";
 import { initHomeAnimations } from "./home-anim.js";
+import { initHomeVersion, getHomeVersion } from "./home-version.js";
 import { initHomeTutorial } from "./tutorial.js";
 import { initAdmin } from "./admin.js";
 import { APPEARANCE_PRESETS } from "./appearance.js";
 import { createRoomClient, gameServerUrl } from "./net/roomClient.js";
 
 mountViews();
+initHomeVersion();
 initHomeAnimations();
 // First-visit walkthrough — shows once when the home page loads (reveals after
 // the boot splash lifts) and can be permanently dismissed via "Don't show again".
@@ -757,13 +759,17 @@ function bindUi() {
   els.signInWalletBtn.addEventListener("click", signIn);
   document.getElementById("joinFightBtn")?.addEventListener("click", signIn);
   els.demoBtn.addEventListener("click", startDemo);
-  els.pvpBtn.addEventListener("click", startPvp);
+  els.pvpBtn.addEventListener("click", () => startPvp());
+  document.querySelectorAll("[data-home-size]").forEach((btn) => {
+    btn.addEventListener("click", () => startPvp(parseInt(btn.dataset.homeSize, 10)));
+  });
+  document.addEventListener("homeversionchange", () => syncHomeCtaLabel());
   els.howToPlayBtn.addEventListener("click", () => els.howToOverlay.classList.add("show"));
   els.howToClose.addEventListener("click", () => els.howToOverlay.classList.remove("show"));
   els.whitepaperBtn?.addEventListener("click", () => els.whitepaperOverlay.classList.add("show"));
   document.getElementById("homeLeaderboardBtn")?.addEventListener("click", () => { openLeaderboard().catch((e) => console.error(e)); });
   // Landing-section CTAs (below the fold) — same actions as the hero buttons.
-  document.getElementById("secPlayBtn")?.addEventListener("click", startPvp);
+  document.getElementById("secPlayBtn")?.addEventListener("click", () => startPvp());
   document.getElementById("secHowToBtn")?.addEventListener("click", () => els.howToOverlay.classList.add("show"));
   document.getElementById("secWhitepaperBtn")?.addEventListener("click", () => els.whitepaperOverlay?.classList.add("show"));
   els.whitepaperClose?.addEventListener("click", () => els.whitepaperOverlay.classList.remove("show"));
@@ -831,7 +837,7 @@ function bindUi() {
     hamburgerBtn?.setAttribute("aria-expanded", "false");
   };
   const navActions = [
-    ["menuPlayPvpBtn",    startPvp],
+    ["menuPlayPvpBtn",    () => startPvp()],
     ["menuLeaderboardBtn", () => { openLeaderboard().catch((e) => console.error(e)); }],
     ["menuHowToBtn",      () => els.howToOverlay.classList.add("show")],
     ["menuWhitepaperBtn", () => els.whitepaperOverlay?.classList.add("show")],
@@ -1537,7 +1543,8 @@ function hideGameOver() {
   els.gameOver.classList.add("hidden");
 }
 
-async function startPvp() {
+async function startPvp(size) {
+  const chosen = size === 2 || size === 5 ? size : null;
   if (!state.user) { signIn(); return; }
   // Paid-config gate (#3): the entry fee and winner share MUST be the exact
   // pvp_config values the server will verify the deposit against — never a
@@ -1570,6 +1577,10 @@ async function startPvp() {
         console.error("[startPvp balance check]", err);
       }
     }
+  }
+  if (chosen) {
+    joinPvp(chosen);
+    return;
   }
   els.pvpSizeOverlay.classList.add("show");
   fetchLobbyCounts().catch(() => {});
@@ -1755,10 +1766,12 @@ async function fetchLobbyCounts() {
   if (error) return;
   const counts = data || {};
   [2, 5].forEach((sz) => {
-    const el = document.getElementById("pvpWaiting" + sz);
-    if (!el) return;
     const n = Number(counts[sz] ?? counts[String(sz)] ?? 0);
-    el.textContent = n > 0 ? n + " waiting" : "";
+    const label = n > 0 ? n + " waiting" : "";
+    const overlayEl = document.getElementById("pvpWaiting" + sz);
+    if (overlayEl) overlayEl.textContent = label;
+    const homeEl = document.getElementById("homeWaiting" + sz);
+    if (homeEl) homeEl.textContent = label;
   });
 }
 
@@ -2792,6 +2805,16 @@ async function teardownMatch(keepMatch = false) {
 // ---------------------------------------------------------------------------
 // Lobby UI
 // ---------------------------------------------------------------------------
+function syncHomeCtaLabel() {
+  if (!els.pvpBtn) return;
+  const connected = !!state.user;
+  if (!connected) {
+    els.pvpBtn.textContent = "CONNECT WALLET";
+    return;
+  }
+  els.pvpBtn.textContent = getHomeVersion() === "5" ? "ENTER ARENA" : "PLAY PVP";
+}
+
 function showLobby() {
   const connected = !!state.user;
   toggle(els.signInWalletBtn, !connected);
@@ -2801,8 +2824,9 @@ function showLobby() {
   // One hero CTA: connects the wallet first, becomes PLAY PVP after —
   // startPvp() falls back to signIn() when no wallet is connected.
   toggle(els.pvpBtn, true);
-  els.pvpBtn.textContent = connected ? "PLAY PVP" : "CONNECT WALLET";
+  syncHomeCtaLabel();
   toggle(els.signOutBtn, connected);
+  fetchLobbyCounts().catch(() => {});
   const balEl = document.getElementById("gulagBalance");
   if (balEl && !connected) balEl.classList.add("hidden");
   // Show the living showcase arena behind the landing chrome.
