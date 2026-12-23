@@ -450,37 +450,62 @@ textarea:focus {
      by the home chrome (nav + tagline + buttons + info strip ≈ 500px), so
      short-but-wide screens (900p/800p MacBooks, 768p laptops) get a title
      that always fits the hero band instead of overflowing onto the buttons. */
-  font-size: clamp(0.95rem, min(2.8vw, calc((100vh - 540px) * 0.12)), 2.05rem);
-  letter-spacing: 0.58em;
-  text-indent: 0.58em;
-  color: #c8beba;
-  -webkit-text-fill-color: #c8beba;
-  text-shadow:
-    0 1px 0 #ddd4d0,
-    0 2px 0 #8e8480,
-    0 8px 22px rgba(0, 0, 0, 0.85);
-}
-
-.hero-big-gulag {
-  font-family: var(--font-display);
-  font-size: clamp(2.7rem, min(9.2vw, calc((100vh - 540px) * 0.4)), 6.8rem);
-  letter-spacing: 0.03em;
-  color: #9e1118;
-  background: linear-gradient(180deg, #9e1118 0%, #68080c 100%);
+  font-size: clamp(1.15rem, min(3.4vw, calc((100vh - 540px) * 0.16)), 2.45rem);
+  letter-spacing: 0.62em;
+  text-indent: 0.62em;
+  font-weight: 700;
+  color: #e8e3de;
+  background: linear-gradient(180deg, #f4f0ec 0%, #e8e3de 42%, #9e9791 100%);
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
   text-shadow:
-    0 1px 0 #7a1016,
-    0 2px 0 #5c0a0e,
-    0 3px 0 #48080c,
-    0 4px 0 #340608,
-    0 5px 0 #240406,
-    0 6px 0 #160204,
-    0 8px 0 #0c0102,
-    0 14px 22px rgba(0, 0, 0, 0.88),
-    0 24px 48px rgba(0, 0, 0, 0.7);
+    0 1px 0 rgba(255, 252, 248, 0.55),
+    0 2px 0 #6f6964,
+    0 3px 0 #3a3532,
+    0 4px 0 #1a1716,
+    0 10px 18px rgba(0, 0, 0, 0.82);
+}
+
+.hero-big-gulag {
+  position: relative;
+  font-family: var(--font-display);
+  font-size: clamp(3.3rem, min(11.4vw, calc((100vh - 540px) * 0.52)), 8.2rem);
+  letter-spacing: 0.02em;
+  font-weight: 700;
+  color: #c81b21;
+  background:
+    linear-gradient(180deg, rgba(255, 214, 214, 0.28) 0%, rgba(255, 214, 214, 0) 18%),
+    linear-gradient(180deg, #c81b21 0%, #9a1016 46%, #780a0e 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  text-shadow:
+    0 1px 0 #8a161b,
+    0 2px 0 #5a0c10,
+    0 3px 0 #3c070a,
+    0 4px 0 #260304,
+    0 5px 0 #1c0203,
+    0 6px 0 #120102,
+    0 8px 0 #0a0101,
+    0 16px 24px rgba(0, 0, 0, 0.9),
+    0 28px 52px rgba(0, 0, 0, 0.72);
   margin-top: 0.02em;
+}
+.hero-big-gulag::after {
+  content: "GULAG";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  pointer-events: none;
+  background:
+    repeating-linear-gradient(118deg, rgba(255, 255, 255, 0.10) 0 1px, transparent 1px 7px),
+    repeating-linear-gradient(18deg, rgba(20, 0, 0, 0.22) 0 1px, transparent 1px 9px);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  opacity: 0.55;
 }
 
 .hero-beta {
@@ -1652,58 +1677,46 @@ body:has(.game-over:not(.hidden)) .arena-canvas {
   color: #0d0708;
 }
 
-/* Temporary visual-element test controls. */
-.elements-test {
+.snow-switch {
   position: fixed;
   left: 16px;
   bottom: 108px;
   z-index: 42;
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 6px 5px 10px;
+  border: 1px solid rgba(196, 32, 42, 0.55);
+  border-radius: 999px;
+  background: rgba(10, 4, 6, 0.78);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(12px);
   pointer-events: auto;
 }
-.elements-toggle,
-.elements-panel button {
-  border: 1px solid rgba(196, 32, 42, 0.55);
-  background: rgba(10, 4, 6, 0.82);
+.snow-switch-label {
+  margin-right: 4px;
+  font-family: var(--font-head);
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  color: #d8ccc8;
+}
+.snow-switch button {
+  border: 1px solid rgba(180, 70, 78, 0.35);
+  border-radius: 999px;
+  background: rgba(8, 4, 5, 0.7);
   color: #e8d4d6;
   font-family: var(--font-head);
   font-size: 10px;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.08em;
+  padding: 4px 8px;
   cursor: pointer;
 }
-.elements-toggle {
-  padding: 7px 12px;
-  border-radius: 999px;
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45);
-  backdrop-filter: blur(12px);
+.snow-switch button.active {
+  background: linear-gradient(180deg, #b4333b 0%, #8e1c24 52%, #641218 100%);
+  border-color: rgba(168, 64, 70, 0.55);
+  color: #f4e8e6;
 }
-.elements-panel {
-  width: 220px;
-  padding: 10px;
-  border: 1px solid rgba(196, 32, 42, 0.55);
-  border-radius: 10px;
-  background: rgba(10, 4, 6, 0.9);
-  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.5);
-  backdrop-filter: blur(12px);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.elements-panel.hidden { display: none; }
-.elements-panel label {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: #d8ccc8;
-  font-family: var(--font-head);
-  font-size: 11px;
-  letter-spacing: 0.04em;
-}
-.elements-panel button { padding: 6px 8px; border-radius: 6px; text-align: left; }
-body.in-game .elements-test { bottom: 16px; }
+body.in-game .snow-switch { bottom: 16px; }
 
 /* ===== Top-left status log ===== */
 .log-feed {
@@ -3998,9 +4011,9 @@ body.in-game .log-feed { left: 70px; }
    info strip in one viewport with no overlap. */
 @media (min-width: 861px) and (max-height: 820px) {
   .hero-section { padding-top: 78px; justify-content: flex-start; }
-  .hero-big-the { font-size: 1.05rem; }
-  .hero-big-gulag { font-size: 3.7rem; }
-  .hero-beta { margin-top: 0.42em; }
+  .hero-big-the { font-size: 1.38rem; }
+  .hero-big-gulag { font-size: 5.15rem; }
+  .hero-beta { margin-top: 0.72em; }
   .hero-tagline { margin-top: 0.85rem; padding: 0.75rem 1.1rem 0.65rem; }
   .hero-subtitle { margin-top: 0; }
   .home-actions { padding-top: 8px; padding-bottom: 10px; gap: 8px; }

@@ -205,3 +205,34 @@ export function getSnowPack({ lowQuality = false, anisotropy = 1 } = {}) {
 export function warmSnowPacks(opts) {
   getSnowPack(opts);
 }
+
+const sculptedCache = new Map();
+
+function fileTexture(url, repeat, anisotropy, color) {
+  const tex = new THREE.TextureLoader().load(url);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeat, repeat);
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.anisotropy = anisotropy;
+  if (color) tex.encoding = THREE.sRGBEncoding;
+  return tex;
+}
+
+export function getSculptedSnowPack({ anisotropy = 1 } = {}) {
+  const key = `sculpted:${anisotropy}`;
+  if (sculptedCache.has(key)) return sculptedCache.get(key);
+  const repeat = 5.5;
+  const pack = {
+    repeat,
+    bumpScale: 0.02,
+    normalScale: 0.85,
+    albedo: fileTexture("/textures/snow/sculpted-albedo.webp", repeat, anisotropy, true),
+    normal: fileTexture("/textures/snow/sculpted-normal.webp", repeat, anisotropy, false),
+    roughness: fileTexture("/textures/snow/sculpted-rough.webp", repeat, anisotropy, false),
+    bump: null,
+  };
+  sculptedCache.set(key, pack);
+  return pack;
+}

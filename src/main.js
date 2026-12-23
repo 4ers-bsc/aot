@@ -644,48 +644,22 @@ async function fetchVerifiedKills(matchId) {
   }
 }
 
-const ELEMENTS_KEY = "gulag_elements";
-const ELEMENT_DEFAULTS = {
-  dimming: true, redLights: true, yellowLights: true,
-  brightPlayers: true, brightRiver: true, brightFish: true,
-  snowfall: true, walls: true, props: true,
-};
-function readElementFlags() {
-  try {
-    const saved = JSON.parse(localStorage.getItem(ELEMENTS_KEY) || "null");
-    if (saved && typeof saved === "object") return { ...ELEMENT_DEFAULTS, ...saved };
-  } catch (_) { /* ignore */ }
-  return { ...ELEMENT_DEFAULTS };
-}
-function bindElementsPanel(gameApi) {
-  const toggle = document.getElementById("elementsToggle");
-  const panel = document.getElementById("elementsPanel");
-  if (!toggle || !panel) return;
-  const sync = (flags) => {
-    panel.querySelectorAll("input[data-flag]").forEach((input) => {
-      input.checked = !!flags[input.dataset.flag];
+function bindSnowSwitch(gameApi) {
+  const root = document.getElementById("snowSwitch");
+  if (!root) return;
+  const sync = (choice) => {
+    root.querySelectorAll("button[data-snow]").forEach((btn) => {
+      btn.classList.toggle("active", Number(btn.dataset.snow) === choice);
     });
   };
-  const apply = (flags) => {
-    try { localStorage.setItem(ELEMENTS_KEY, JSON.stringify(flags)); } catch (_) { /* ignore */ }
-    gameApi.setVisualFlags?.(flags);
-    sync(flags);
-  };
-  toggle.addEventListener("click", () => {
-    const open = panel.classList.toggle("hidden") === false;
-    toggle.setAttribute("aria-expanded", open ? "true" : "false");
+  root.addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-snow]");
+    if (!btn) return;
+    const choice = Number(btn.dataset.snow) === 1 ? 1 : 2;
+    gameApi.setSnowChoice?.(choice);
+    sync(choice);
   });
-  panel.addEventListener("change", (e) => {
-    const input = e.target.closest("input[data-flag]");
-    if (!input) return;
-    const flags = readElementFlags();
-    flags[input.dataset.flag] = input.checked;
-    apply(flags);
-  });
-  document.getElementById("elementsResetBtn")?.addEventListener("click", () => apply({ ...ELEMENT_DEFAULTS }));
-  document.getElementById("previewVictoryBtn")?.addEventListener("click", () => previewMatchResult(true));
-  document.getElementById("previewDefeatBtn")?.addEventListener("click", () => previewMatchResult(false));
-  apply(readElementFlags());
+  sync(gameApi.getSnowChoice?.() || 2);
 }
 
 const game = createArenaGame({
@@ -741,7 +715,7 @@ const game = createArenaGame({
     else game.openSettings();
   }
 });
-bindElementsPanel(game);
+bindSnowSwitch(game);
 
 // -- Player skin (profile → APPEARANCE tab) ----------------------------------
 // Two fixed skins. Picking a card applies the skin live and remembers it on
@@ -849,7 +823,6 @@ function bindUi() {
   // clean slate (3D scene, realtime channel, match state) for the next game.
   els.gameOverMenuBtn.addEventListener("click", () => { window.location.reload(); });
   els.gameOverPlayAgainBtn?.addEventListener("click", async () => {
-    if (previewingResult && !state.match) { hideGameOver(); previewingResult = false; return; }
     if (state.match?.mode === "demo") {
       hideGameOver();
       startDemo();
@@ -859,14 +832,10 @@ function bindUi() {
     startPvp();
   });
   els.gameOverPvpBtn?.addEventListener("click", async () => {
-    if (previewingResult && !state.match) { hideGameOver(); previewingResult = false; return; }
     await leaveMatch({ skipConfirm: true });
     startPvp();
   });
-  els.gameOverHomeBtn?.addEventListener("click", () => {
-    if (previewingResult && !state.match) { hideGameOver(); previewingResult = false; return; }
-    leaveMatch({ skipConfirm: true });
-  });
+  els.gameOverHomeBtn?.addEventListener("click", () => { leaveMatch({ skipConfirm: true }); });
   document.getElementById("gameOverRetryBtn")?.addEventListener("click", () => retryPayout());
   els.pvpSizeClose.addEventListener("click", () => els.pvpSizeOverlay.classList.remove("show"));
   els.pvpSizeOverlay.addEventListener("pointerdown", (e) => {
@@ -1375,22 +1344,6 @@ function hideResultsLoading() {
 function showResultsSuspense(ms = 2000, statusText = "Settling match…") {
   showResultsLoading(statusText);
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-let previewingResult = false;
-function previewMatchResult(win) {
-  previewingResult = true;
-  const standings = [
-    { rank: 1, name: win ? "You" : "Raider", me: win },
-    { rank: 2, name: win ? "Raider" : "You", me: !win },
-    { rank: 3, name: "Raider 2", me: false },
-    { rank: 4, name: "Raider 3", me: false },
-    { rank: 5, name: "Raider 4", me: false },
-  ];
-  showGameOver(win ? "win" : "loss", win ? "Preview victory." : "Preview defeat.", standings, null, win ? 3 : 1, 74000);
-  const dmgEl = document.getElementById("gameOverDamage");
-  if (dmgEl) dmgEl.textContent = win ? "86" : "42";
-  document.getElementById("gameOverPrize")?.classList.add("hidden");
 }
 
 function showGameOver(result, reason, standings = [], prizeAmount = null, kills = null, timeMs = null) {

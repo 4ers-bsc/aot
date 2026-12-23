@@ -135,23 +135,10 @@
   <!-- Top-left status log -->
   <div class="log-feed" id="logFeed"></div>
 
-  <!-- Temporary visual-element test panel -->
-  <div class="elements-test" id="elementsTest">
-    <button type="button" class="elements-toggle" id="elementsToggle" aria-expanded="false" aria-controls="elementsPanel">ELEMENTS</button>
-    <div class="elements-panel hidden" id="elementsPanel" role="group" aria-label="Visual element tests">
-      <label><input type="checkbox" data-flag="dimming" checked /> Arena Dimming</label>
-      <label><input type="checkbox" data-flag="redLights" checked /> Red Fence Lights</label>
-      <label><input type="checkbox" data-flag="yellowLights" checked /> Yellow Wall Lights</label>
-      <label><input type="checkbox" data-flag="brightPlayers" checked /> Bright Players</label>
-      <label><input type="checkbox" data-flag="brightRiver" checked /> Bright River</label>
-      <label><input type="checkbox" data-flag="brightFish" checked /> Bright Fishes</label>
-      <label><input type="checkbox" data-flag="snowfall" checked /> Snowfall</label>
-      <label><input type="checkbox" data-flag="walls" checked /> Walls / Fences</label>
-      <label><input type="checkbox" data-flag="props" checked /> Trees / Rocks / Logs</label>
-      <button type="button" id="previewVictoryBtn">Preview Victory Modal</button>
-      <button type="button" id="previewDefeatBtn">Preview Defeat Modal</button>
-      <button type="button" id="elementsResetBtn">Reset Defaults</button>
-    </div>
+  <div class="snow-switch" id="snowSwitch" role="group" aria-label="Snow style">
+    <span class="snow-switch-label">SNOW</span>
+    <button type="button" data-snow="1">1 · CRISP</button>
+    <button type="button" data-snow="2" class="active">2 · SCULPTED</button>
   </div>
 
   <script type="module" src="./src/main.js"></script>

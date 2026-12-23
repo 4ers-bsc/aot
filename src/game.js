@@ -11,7 +11,7 @@ import * as THREE from "three";
 import { escapeHtml } from "./utils.js";
 import { APPEARANCE_PRESETS } from "./appearance.js";
 import { WALL_THEME } from "./wallThemes.js";
-import { getSnowPack, warmSnowPacks } from "./snowStyles.js";
+import { getSnowPack, getSculptedSnowPack, warmSnowPacks } from "./snowStyles.js";
 import { initSfx, setSfxEnabled, playSfx, setWaterLoop } from "./sound.js";
 
 const TILE = 2;
@@ -259,12 +259,20 @@ export function createArenaGame(options) {
   ground.receiveShadow = true;
   scene.add(ground);
 
-  const snowAnisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-  function applySnowStyle() {
-    const pack = getSnowPack({ lowQuality: LOW_QUALITY, anisotropy: snowAnisotropy });
+  const snowAnisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+  let snowChoice = 2;
+  try {
+    const saved = Number(localStorage.getItem("gulag_snow_choice"));
+    if (saved === 1 || saved === 2) snowChoice = saved;
+  } catch (_) { /* private mode */ }
+  function applySnowStyle(choice = snowChoice) {
+    snowChoice = choice === 1 ? 1 : 2;
+    const pack = snowChoice === 2
+      ? getSculptedSnowPack({ anisotropy: snowAnisotropy })
+      : getSnowPack({ lowQuality: LOW_QUALITY, anisotropy: snowAnisotropy });
     const mat = ground.material;
     mat.map = pack.albedo;
-    mat.bumpMap = pack.bump;
+    mat.bumpMap = pack.bump || null;
     mat.bumpScale = pack.bumpScale;
     mat.normalMap = pack.normal;
     mat.normalScale = new THREE.Vector2(pack.normalScale, pack.normalScale);
@@ -349,26 +357,7 @@ export function createArenaGame(options) {
   if (typeof requestIdleCallback === "function") requestIdleCallback(warm, { timeout: 1200 });
   else setTimeout(warm, 400);
 
-  let grid = null;
-  function buildGrid() {
-    if (grid) { scene.remove(grid); grid.geometry.dispose(); grid.material.dispose(); }
-    grid = new THREE.GridHelper(MAP_WORLD, MAP_TILES, theme.grid[0], theme.grid[1]);
-    grid.material.transparent = true;
-    grid.material.opacity = theme.gridOpacity;
-    grid.position.y = 0.012;
-    scene.add(grid);
-  }
-  buildGrid();
-
-  const border = new THREE.Line(
-    new THREE.BufferGeometry().setFromPoints([
-      new THREE.Vector3(-MAP_HALF, 0.02, -MAP_HALF), new THREE.Vector3(MAP_HALF, 0.02, -MAP_HALF),
-      new THREE.Vector3(MAP_HALF, 0.02, MAP_HALF), new THREE.Vector3(-MAP_HALF, 0.02, MAP_HALF),
-      new THREE.Vector3(-MAP_HALF, 0.02, -MAP_HALF)
-    ]),
-    new THREE.LineBasicMaterial({ color: theme.border })
-  );
-  scene.add(border);
+  // Arena floor stays seamless: no tile grid and no floor border overlay.
 
   // -- Arena walls (disposable, theme-aware) ------------------------------------
   // Ledge ring dimensions — shared by the edge ledge below and the cloth
@@ -915,23 +904,26 @@ export function createArenaGame(options) {
       disposeObject3D(g);
     });
     gulagGroups.length = 0;
-    const CW = 56, CH = 10;
+    const CW = 512, CH = 96;
     const dc = document.createElement("canvas");
     dc.width = CW; dc.height = CH;
     const dctx = dc.getContext("2d");
-    dctx.imageSmoothingEnabled = false;
+    dctx.imageSmoothingEnabled = true;
     dctx.clearRect(0, 0, CW, CH);
-    dctx.fillStyle = "#000000";
-    dctx.font = `bold ${CH}px monospace`;
+    dctx.fillStyle = "rgba(196, 214, 232, 0.78)";
+    dctx.font = `bold ${Math.round(CH * 0.62)}px monospace`;
     dctx.textAlign = "center";
     dctx.textBaseline = "middle";
     dctx.fillText("THE GULAG", CW / 2, CH / 2);
+    dctx.filter = "blur(1.4px)";
+    dctx.drawImage(dc, 0, 0);
+    dctx.filter = "none";
     const tex = new THREE.CanvasTexture(dc);
-    tex.magFilter = THREE.NearestFilter;
-    tex.minFilter = THREE.NearestFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.minFilter = THREE.LinearFilter;
     const mesh = new THREE.Mesh(
       new THREE.PlaneGeometry(40 * PROP_SCALE, 7.2 * PROP_SCALE),
-      new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, opacity: 0.22 })
+      new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, opacity: 0.28 })
     );
     mesh.rotation.x = -Math.PI / 2;
     const safe = MAP_HALF - 22;
@@ -3700,8 +3692,6 @@ export function createArenaGame(options) {
     applyFog();
     if (name === "game") makeGulagDecal();
     applySnowStyle();
-    buildGrid();
-    border.material.color.setHex(theme.border);
     if ("game" !== currentMapVariant) {
       currentMapVariant = "game";
       buildArenaWalls("game");
@@ -4125,8 +4115,11 @@ export function createArenaGame(options) {
       controllable = mode === "player";
     },
     setMapVariant(_variant) { applyTheme("game"); },
-    setVisualFlags(flags) { applyVisualFlags(flags); },
-    getVisualFlags() { return { ...visualFlags }; },
+    setSnowChoice(choice) {
+      applySnowStyle(choice);
+      try { localStorage.setItem("gulag_snow_choice", String(snowChoice)); } catch (_) { /* ignore */ }
+    },
+    getSnowChoice() { return snowChoice; },
     showMapToggle(_on) {},
     showRaiderCount(on) { raiderCountCtrl.classList.toggle("hidden", !on); },
     setAiCount(n) {
@@ -4673,7 +4666,7 @@ function stubApi() {
     setMapVariant: noop, showMapToggle: noop, showRaiderCount: noop, setAiCount: noop,
     setPing: noop, openSettings: noop, setPlayerAppearance: noop,
     showHomeScene: noop,
-    setVisualFlags: noop, getVisualFlags: () => ({}),
+    setSnowChoice: noop, getSnowChoice: () => 2,
     mountAppearancePreview: () => null
   };
 }
