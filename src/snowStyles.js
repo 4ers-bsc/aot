@@ -104,9 +104,9 @@ function paintPreset(size) {
   const shade = (h) => {
     const t = clamp01((h - 0.5) * cfg.contrast + 0.5);
     return [
-      lerp(168, 246, t),
-      lerp(184, 248, t),
-      lerp(214, 255, t),
+      lerp(246, 255, t),
+      lerp(248, 255, t),
+      lerp(250, 255, t),
     ];
   };
 
@@ -204,52 +204,4 @@ export function getSnowPack({ lowQuality = false, anisotropy = 1 } = {}) {
 
 export function warmSnowPacks(opts) {
   getSnowPack(opts);
-  getFileSnowPack(3, opts);
-}
-
-const fileCache = new Map();
-
-const FILE_PACKS = {
-  2: { name: "sculpted", repeat: 5.5, bumpScale: 0.02, normalScale: 0.85 },
-  3: { name: "plain", repeat: 3.1, bumpScale: 0.01, normalScale: 0.26 },
-  4: { name: "drift", repeat: 1.7, bumpScale: 0.02, normalScale: 1.35 },
-  5: { name: "glaze", repeat: 3.2, bumpScale: 0.016, normalScale: 0.92 },
-};
-
-function fileTexture(url, repeat, anisotropy, color) {
-  const tex = new THREE.TextureLoader().load(url);
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(repeat, repeat);
-  tex.magFilter = THREE.LinearFilter;
-  tex.minFilter = THREE.LinearMipmapLinearFilter;
-  tex.generateMipmaps = true;
-  tex.anisotropy = anisotropy;
-  if (color) tex.encoding = THREE.sRGBEncoding;
-  return tex;
-}
-
-export function getFileSnowPack(choice, { anisotropy = 1 } = {}) {
-  const cfg = FILE_PACKS[choice] || FILE_PACKS[3];
-  const key = `${cfg.name}:${anisotropy}`;
-  if (fileCache.has(key)) return fileCache.get(key);
-  const pack = {
-    repeat: cfg.repeat,
-    bumpScale: cfg.bumpScale,
-    normalScale: cfg.normalScale,
-    albedo: fileTexture(`/textures/snow/${cfg.name}-albedo.webp`, cfg.repeat, anisotropy, true),
-    normal: fileTexture(`/textures/snow/${cfg.name}-normal.webp`, cfg.repeat, anisotropy, false),
-    roughness: fileTexture(`/textures/snow/${cfg.name}-rough.webp`, cfg.repeat, anisotropy, false),
-    bump: null,
-  };
-  fileCache.set(key, pack);
-  return pack;
-}
-
-export function getSculptedSnowPack(opts = {}) {
-  return getFileSnowPack(2, opts);
-}
-
-export function getSnowStylePack(choice, opts = {}) {
-  if (choice === 1) return getSnowPack(opts);
-  return getFileSnowPack(choice, opts);
 }

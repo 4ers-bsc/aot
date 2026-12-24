@@ -644,25 +644,6 @@ async function fetchVerifiedKills(matchId) {
   }
 }
 
-function bindSnowSwitch(gameApi) {
-  const root = document.getElementById("snowSwitch");
-  if (!root) return;
-  const sync = (choice) => {
-    root.querySelectorAll("button[data-snow]").forEach((btn) => {
-      btn.classList.toggle("active", Number(btn.dataset.snow) === choice);
-    });
-  };
-  root.addEventListener("click", (e) => {
-    const btn = e.target.closest("button[data-snow]");
-    if (!btn) return;
-    const raw = Number(btn.dataset.snow);
-    const choice = raw >= 1 && raw <= 5 ? raw : 3;
-    gameApi.setSnowChoice?.(choice);
-    sync(choice);
-  });
-  sync(gameApi.getSnowChoice?.() || 3);
-}
-
 const game = createArenaGame({
   mount: els.arenaMount,
   onLocalState: (snapshot) => {
@@ -716,8 +697,6 @@ const game = createArenaGame({
     else game.openSettings();
   }
 });
-bindSnowSwitch(game);
-
 // -- Player skin (profile → APPEARANCE tab) ----------------------------------
 // Two fixed skins. Picking a card applies the skin live and remembers it on
 // this device; the Save button writes the preference to the wallet profile

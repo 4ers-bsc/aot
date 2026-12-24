@@ -11,7 +11,7 @@ import * as THREE from "three";
 import { escapeHtml } from "./utils.js";
 import { APPEARANCE_PRESETS } from "./appearance.js";
 import { WALL_THEME } from "./wallThemes.js";
-import { getSnowStylePack, warmSnowPacks } from "./snowStyles.js";
+import { getSnowPack, warmSnowPacks } from "./snowStyles.js";
 import { initSfx, setSfxEnabled, playSfx, setWaterLoop } from "./sound.js";
 
 const TILE = 2;
@@ -218,11 +218,11 @@ export function createArenaGame(options) {
 
   // Night-lit yard: dim global fill so the fence beacons and wall floods read,
   // while fighters and shots stay readable in combat.
-  const ambient = new THREE.AmbientLight(0x9aabbe, 0.26);
-  const hemi = new THREE.HemisphereLight(0x7f93ab, 0x1a100c, 0.2);
+  const ambient = new THREE.AmbientLight(0x9aabbe, 0.21);
+  const hemi = new THREE.HemisphereLight(0x7f93ab, 0x1a100c, 0.16);
   scene.add(ambient);
   scene.add(hemi);
-  const sun = new THREE.DirectionalLight(0xd7e0ec, 0.36);
+  const sun = new THREE.DirectionalLight(0xd7e0ec, 0.29);
   sun.castShadow = true;
   sun.shadow.mapSize.set(SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
   sun.shadow.camera.near = 1;
@@ -260,19 +260,8 @@ export function createArenaGame(options) {
   scene.add(ground);
 
   const snowAnisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
-  const SNOW_DEFAULT = 3;
-  function normalizeSnowChoice(choice) {
-    const n = Number(choice);
-    return n === 1 || n === 2 || n === 3 || n === 4 || n === 5 ? n : SNOW_DEFAULT;
-  }
-  let snowChoice = SNOW_DEFAULT;
-  try {
-    const saved = Number(localStorage.getItem("gulag_snow_choice"));
-    snowChoice = normalizeSnowChoice(saved);
-  } catch (_) { /* private mode */ }
-  function applySnowStyle(choice = snowChoice) {
-    snowChoice = normalizeSnowChoice(choice);
-    const pack = getSnowStylePack(snowChoice, { lowQuality: LOW_QUALITY, anisotropy: snowAnisotropy });
+  function applySnowStyle() {
+    const pack = getSnowPack({ lowQuality: LOW_QUALITY, anisotropy: snowAnisotropy });
     const mat = ground.material;
     mat.map = pack.albedo;
     mat.bumpMap = pack.bump || null;
@@ -1586,7 +1575,8 @@ export function createArenaGame(options) {
   }
   // Fish are moving obstacles: they block walking (a blocked fighter just
   // stalls until the fish swims past) but never bullets or line of sight.
-  const FISH_BLOCK_R = 0.85;
+  const FISH_SCALE = 0.55; // 55% of the previous river-fish size
+  const FISH_BLOCK_R = 0.85 * FISH_SCALE;
   function collidesFish(x, z, selfR) {
     for (const F of riverFish) {
       const dx = x - F.g.position.x, dz = z - F.g.position.z;
@@ -2016,33 +2006,88 @@ export function createArenaGame(options) {
       }
     };
 
-    rctx.save(); rctx.strokeStyle = "rgba(53,4,6,0.78)";
-    rctx.lineWidth = lw + 10; rctx.lineCap = "round"; rctx.lineJoin = "round";
-    drawPath(); rctx.stroke(); rctx.restore();
+    // One unified blood-red channel, bank to bank. Fine ripples, micro-variation,
+    // and a soft wet sheen are baked into the same fill so the river never
+    // reads as two stacked bands.
+    rctx.clearRect(0, 0, CS, CS);
+    rctx.save();
+    rctx.strokeStyle = "#ffffff";
+    rctx.lineWidth = lw;
+    rctx.lineCap = "round";
+    rctx.lineJoin = "round";
+    drawPath();
+    rctx.stroke();
+    rctx.restore();
 
-    // Dark shaded bank rim — peeks out from under the blood-red stroke
-    rctx.save(); rctx.strokeStyle = "rgba(53,4,6,0.92)";
-    rctx.lineWidth = lw + 4; rctx.lineCap = "round"; rctx.lineJoin = "round";
-    drawPath(); rctx.stroke(); rctx.restore();
-
-    // Whole river painted in deep blood red, bank to bank
-    rctx.save(); rctx.strokeStyle = "rgba(92,8,12,0.96)";
-    rctx.lineWidth = lw; rctx.lineCap = "round"; rctx.lineJoin = "round";
-    drawPath(); rctx.stroke(); rctx.restore();
-
-    // Slightly richer centre so the channel reads wet without turning coral
-    rctx.save(); rctx.strokeStyle = "rgba(122,12,18,0.55)";
-    rctx.lineWidth = lw * 0.42; rctx.lineCap = "round"; rctx.lineJoin = "round";
-    drawPath(); rctx.stroke(); rctx.restore();
-
-    // Subtle dark glossy sheen — baked into the texture, zero runtime cost
-    rctx.fillStyle = "rgba(122,12,18,0.32)";
-    for (let i = 0; i < 110; i++) {
-      const sp = sampledPts[Math.floor(rng() * sampledPts.length)];
-      const u = toU(sp.x) + (rng() * 2 - 1) * lw * 0.34;
-      const v = toV(sp.z) + (rng() * 2 - 1) * lw * 0.34;
-      rctx.fillRect(u, v, 1.6 + rng() * 1.6, 1);
+    const mask = rctx.getImageData(0, 0, CS, CS);
+    const riverImg = rctx.createImageData(CS, CS);
+    const toWorld = (p) => (p / CS) * MAP_WORLD - MAP_HALF;
+    const riverHash = (ix, iy) => {
+      let n = Math.imul(ix | 0, 374761393) ^ Math.imul(iy | 0, 668265263) ^ 0x9e3779b9;
+      n = Math.imul(n ^ (n >>> 13), 1274126177);
+      return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+    };
+    const riverNoise = (x, y) => {
+      const x0 = Math.floor(x), y0 = Math.floor(y);
+      const fx = x - x0, fy = y - y0;
+      const sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
+      const v00 = riverHash(x0, y0), v10 = riverHash(x0 + 1, y0);
+      const v01 = riverHash(x0, y0 + 1), v11 = riverHash(x0 + 1, y0 + 1);
+      const a = v00 + (v10 - v00) * sx;
+      const b = v01 + (v11 - v01) * sx;
+      return a + (b - a) * sy;
+    };
+    const riverCum = [0];
+    for (let i = 1; i < sampledPts.length; i++) {
+      riverCum.push(riverCum[i - 1] + Math.hypot(
+        sampledPts[i].x - sampledPts[i - 1].x,
+        sampledPts[i].z - sampledPts[i - 1].z
+      ));
     }
+    const nearestRiver = (wx, wz) => {
+      let minD = Infinity, along = 0, signed = 0;
+      for (let i = 0; i < sampledPts.length - 1; i++) {
+        const a = sampledPts[i], b = sampledPts[i + 1];
+        const abx = b.x - a.x, abz = b.z - a.z;
+        const len2 = abx * abx + abz * abz || 1e-6;
+        let t = ((wx - a.x) * abx + (wz - a.z) * abz) / len2;
+        t = Math.max(0, Math.min(1, t));
+        const px = a.x + abx * t, pz = a.z + abz * t;
+        const dx = wx - px, dz = wz - pz;
+        const d = Math.hypot(dx, dz);
+        if (d < minD) {
+          minD = d;
+          const len = Math.sqrt(len2);
+          along = riverCum[i] + t * len;
+          signed = (dx * -abz + dz * abx) / (len || 1);
+        }
+      }
+      return { along, signed };
+    };
+    const clampByte = (v) => Math.max(0, Math.min(255, Math.round(v)));
+    for (let y = 0; y < CS; y++) {
+      for (let x = 0; x < CS; x++) {
+        const i = (y * CS + x) * 4;
+        const cover = mask.data[i + 3] / 255;
+        if (cover <= 0.01) continue;
+        const wx = toWorld(x + 0.5);
+        const wz = toWorld(y + 0.5);
+        const { along, signed } = nearestRiver(wx, wz);
+        const nBroad = riverNoise(wx * 0.22, wz * 0.22);
+        const nFine = riverNoise(wx * 0.95 + 17, wz * 0.95 - 9);
+        const flow = along * 0.42 + signed * 0.11;
+        const ripple = Math.sin(flow + nBroad * 3.4) * 0.55
+          + Math.sin(flow * 1.85 - signed * 0.28 + nFine * 2.1) * 0.45;
+        const micro = (nFine - 0.5) * 14 + (nBroad - 0.5) * 8;
+        const sheen = Math.max(0, -ripple) ** 1.6 * 16;
+        const glint = Math.max(0, ripple) ** 2.4 * 9;
+        riverImg.data[i] = clampByte(108 + micro - sheen + glint * 0.55);
+        riverImg.data[i + 1] = clampByte(11 + micro * 0.12 - sheen * 0.18 + glint * 0.08);
+        riverImg.data[i + 2] = clampByte(15 + micro * 0.1 - sheen * 0.12 + glint * 0.1);
+        riverImg.data[i + 3] = Math.round(cover * 245);
+      }
+    }
+    rctx.putImageData(riverImg, 0, 0);
 
     const tex   = new THREE.CanvasTexture(rc);
     const plane = new THREE.Mesh(
@@ -2167,7 +2212,7 @@ export function createArenaGame(options) {
       tail.scale.y = 0.5;
       tail.position.set(-0.85, 0, 0);
       fishG.add(body, tail);
-      fishG.scale.setScalar(PROP_SCALE);
+      fishG.scale.setScalar(PROP_SCALE * FISH_SCALE);
       fishG.position.y = 0.09; // just above the water plane (y = 0.05)
       fishG.userData.arenaKeep = true;
       mapGroup.add(fishG);
@@ -4052,9 +4097,9 @@ export function createArenaGame(options) {
   function applyVisualFlags(next) {
     visualFlags = { ...VISUAL_DEFAULTS, ...(next || {}) };
     if (visualFlags.dimming) {
-      ambient.color.setHex(0x9aabbe); ambient.intensity = 0.26;
-      hemi.intensity = 0.2;
-      sun.color.setHex(0xd7e0ec); sun.intensity = 0.36;
+      ambient.color.setHex(0x9aabbe); ambient.intensity = 0.21;
+      hemi.intensity = 0.16;
+      sun.color.setHex(0xd7e0ec); sun.intensity = 0.29;
     } else {
       ambient.color.setHex(0xffffff); ambient.intensity = 0.85;
       hemi.intensity = 0;
@@ -4118,11 +4163,6 @@ export function createArenaGame(options) {
       controllable = mode === "player";
     },
     setMapVariant(_variant) { applyTheme("game"); },
-    setSnowChoice(choice) {
-      applySnowStyle(choice);
-      try { localStorage.setItem("gulag_snow_choice", String(snowChoice)); } catch (_) { /* ignore */ }
-    },
-    getSnowChoice() { return snowChoice; },
     showMapToggle(_on) {},
     showRaiderCount(on) { raiderCountCtrl.classList.toggle("hidden", !on); },
     setAiCount(n) {
@@ -4669,7 +4709,6 @@ function stubApi() {
     setMapVariant: noop, showMapToggle: noop, showRaiderCount: noop, setAiCount: noop,
     setPing: noop, openSettings: noop, setPlayerAppearance: noop,
     showHomeScene: noop,
-    setSnowChoice: noop, getSnowChoice: () => 3,
     mountAppearancePreview: () => null
   };
 }
