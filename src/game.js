@@ -11,7 +11,7 @@ import * as THREE from "three";
 import { escapeHtml } from "./utils.js";
 import { APPEARANCE_PRESETS } from "./appearance.js";
 import { WALL_THEME } from "./wallThemes.js";
-import { getSnowPack, getSculptedSnowPack, warmSnowPacks } from "./snowStyles.js";
+import { getSnowPack, warmSnowPacks } from "./snowStyles.js";
 import { initSfx, setSfxEnabled, playSfx, setWaterLoop } from "./sound.js";
 
 const TILE = 2;
@@ -218,11 +218,11 @@ export function createArenaGame(options) {
 
   // Night-lit yard: dim global fill so the fence beacons and wall floods read,
   // while fighters and shots stay readable in combat.
-  const ambient = new THREE.AmbientLight(0x9aabbe, 0.26);
-  const hemi = new THREE.HemisphereLight(0x7f93ab, 0x1a100c, 0.2);
+  const ambient = new THREE.AmbientLight(0x9aabbe, 0.21);
+  const hemi = new THREE.HemisphereLight(0x7f93ab, 0x1a100c, 0.16);
   scene.add(ambient);
   scene.add(hemi);
-  const sun = new THREE.DirectionalLight(0xd7e0ec, 0.36);
+  const sun = new THREE.DirectionalLight(0xd7e0ec, 0.29);
   sun.castShadow = true;
   sun.shadow.mapSize.set(SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
   sun.shadow.camera.near = 1;
@@ -260,16 +260,8 @@ export function createArenaGame(options) {
   scene.add(ground);
 
   const snowAnisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
-  let snowChoice = 2;
-  try {
-    const saved = Number(localStorage.getItem("gulag_snow_choice"));
-    if (saved === 1 || saved === 2) snowChoice = saved;
-  } catch (_) { /* private mode */ }
-  function applySnowStyle(choice = snowChoice) {
-    snowChoice = choice === 1 ? 1 : 2;
-    const pack = snowChoice === 2
-      ? getSculptedSnowPack({ anisotropy: snowAnisotropy })
-      : getSnowPack({ lowQuality: LOW_QUALITY, anisotropy: snowAnisotropy });
+  function applySnowStyle() {
+    const pack = getSnowPack({ lowQuality: LOW_QUALITY, anisotropy: snowAnisotropy });
     const mat = ground.material;
     mat.map = pack.albedo;
     mat.bumpMap = pack.bump || null;
@@ -280,8 +272,13 @@ export function createArenaGame(options) {
     mat.roughness = 1;
     mat.metalness = 0;
     mat.needsUpdate = true;
+    applySnowBrightness();
     if (snowEdgeReady) paintSnowEdges();
   }
+  function applySnowBrightness() {
+    ground.material.color.setRGB(1.16, 1.18, 1.2);
+  }
+  try { localStorage.removeItem("gulag_snow_brightness"); } catch (_) {}
   // Soft contact shade where the snow meets the wall bases and the crimson path.
   // The path mesh itself stays unchanged; this only feathers the snow beside it.
   let snowEdge = null;
@@ -323,16 +320,16 @@ export function createArenaGame(options) {
           const fade = 1 - edge / 5.5;
           a = Math.round(fade * fade * (packed ? 78 : 52));
         }
-        const lip0 = riverHalfW * 0.92;
-        const lip1 = riverHalfW + 2.4;
+        const lip0 = riverHalfW * 0.98;
+        const lip1 = riverHalfW + 1.7;
         if (minD > lip0 && minD < lip1) {
           const t = 1 - (minD - lip0) / (lip1 - lip0);
-          const lip = Math.round(t * t * 46);
+          const lip = Math.round(t * t * 58);
           if (lip > a) {
             a = lip;
-            r = packed ? 168 : 214;
-            g = packed ? 156 : 216;
-            b = packed ? 146 : 220;
+            r = packed ? 62 : 86;
+            g = packed ? 58 : 90;
+            b = packed ? 64 : 98;
           }
         }
         const i = (y * CS + x) * 4;
@@ -652,7 +649,6 @@ export function createArenaGame(options) {
       return new THREE.CanvasTexture(c);
     };
     const redGlowTex = glowTex("255,64,52");
-    const amberGlowTex = glowTex("255,176,72");
     const beaconGlows = [];
     const addBeacon = (x, z, phase) => {
       const lamp = new THREE.Mesh(beaconGeo, beaconMat);
@@ -692,30 +688,78 @@ export function createArenaGame(options) {
       fenceLightObjs.push(rim);
     });
 
-    const housingMat = new THREE.MeshStandardMaterial({ color: 0x2a2418, roughness: 0.55, metalness: 0.4 });
+    const housingMat = new THREE.MeshStandardMaterial({ color: 0x1c1a18, roughness: 0.72, metalness: 0.38 });
     const bulbMat = new THREE.MeshStandardMaterial({
-      color: 0xffc56a, emissive: 0xff9a28, emissiveIntensity: 1.9, roughness: 0.35, metalness: 0.18,
+      color: 0xffc56a, emissive: 0xffb040, emissiveIntensity: 2.1, roughness: 0.28, metalness: 0.08,
     });
-    const housingGeo = new THREE.BoxGeometry(0.38, 0.22, 0.18);
-    const bulbGeo = new THREE.BoxGeometry(0.2, 0.1, 0.1);
+    const hoodGeo = new THREE.BoxGeometry(1.55, 0.1, 0.34);
+    const cheekGeo = new THREE.BoxGeometry(0.08, 0.16, 0.34);
+    const stripGeo = new THREE.BoxGeometry(1.38, 0.045, 0.16);
+    const softGlowTex = (() => {
+      const c = document.createElement("canvas");
+      c.width = c.height = 256;
+      const g = c.getContext("2d");
+      const rad = g.createRadialGradient(128, 128, 2, 128, 128, 126);
+      rad.addColorStop(0, "rgba(255,206,118,0.82)");
+      rad.addColorStop(0.18, "rgba(255,176,72,0.4)");
+      rad.addColorStop(0.42, "rgba(255,148,52,0.16)");
+      rad.addColorStop(0.7, "rgba(255,128,40,0.05)");
+      rad.addColorStop(1, "rgba(255,120,32,0)");
+      g.fillStyle = rad;
+      g.fillRect(0, 0, 256, 256);
+      const tex = new THREE.CanvasTexture(c);
+      tex.needsUpdate = true;
+      return tex;
+    })();
+    const washMat = new THREE.MeshBasicMaterial({
+      map: softGlowTex, transparent: true, blending: THREE.AdditiveBlending,
+      depthWrite: false, opacity: 0.62, side: THREE.DoubleSide,
+      polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
+    });
+    const poolMat = new THREE.MeshBasicMaterial({
+      map: softGlowTex, transparent: true, blending: THREE.AdditiveBlending,
+      depthWrite: false, opacity: 0.48, side: THREE.DoubleSide,
+      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+    });
     const placeSconce = (x, z, ix, iz) => {
-      const housing = new THREE.Mesh(housingGeo, housingMat);
-      housing.position.set(x + ix * 0.16, 1.52, z + iz * 0.16);
-      housing.rotation.y = Math.atan2(ix, iz);
-      rampart.add(housing);
-      wallLightObjs.push(housing);
-      const bulb = new THREE.Mesh(bulbGeo, bulbMat);
-      bulb.position.set(x + ix * 0.3, 1.46, z + iz * 0.3);
-      rampart.add(bulb);
-      wallLightObjs.push(bulb);
-      const glow = new THREE.Sprite(new THREE.SpriteMaterial({
-        map: amberGlowTex, transparent: true, blending: THREE.AdditiveBlending,
-        depthWrite: false, opacity: 0.82,
-      }));
-      glow.position.set(x + ix * 0.55, 1.2, z + iz * 0.55);
-      glow.scale.set(4.2, 3.2, 1);
-      rampart.add(glow);
-      wallLightObjs.push(glow);
+      const yaw = Math.atan2(ix, iz);
+      const mountX = x + ix * 0.08;
+      const mountZ = z + iz * 0.08;
+      const hood = new THREE.Mesh(hoodGeo, housingMat);
+      hood.position.set(mountX, 1.62, mountZ);
+      hood.rotation.y = yaw;
+      rampart.add(hood);
+      wallLightObjs.push(hood);
+      [-0.74, 0.74].forEach((side) => {
+        const cheek = new THREE.Mesh(cheekGeo, housingMat);
+        const alongX = iz !== 0 ? side : 0;
+        const alongZ = ix !== 0 ? side : 0;
+        cheek.position.set(mountX + alongX, 1.52, mountZ + alongZ);
+        cheek.rotation.y = yaw;
+        rampart.add(cheek);
+        wallLightObjs.push(cheek);
+      });
+      const strip = new THREE.Mesh(stripGeo, bulbMat);
+      strip.position.set(mountX + ix * 0.04, 1.52, mountZ + iz * 0.04);
+      strip.rotation.y = yaw;
+      rampart.add(strip);
+      wallLightObjs.push(strip);
+
+      // Soft radial wash on the wall, kept above the snow so the plane never
+      // slices the ground into a hard diagonal seam.
+      const wash = new THREE.Mesh(new THREE.CircleGeometry(2.35, 40), washMat);
+      wash.position.set(x + ix * 0.08, 1.42, z + iz * 0.08);
+      wash.rotation.y = yaw;
+      rampart.add(wash);
+      wallLightObjs.push(wash);
+
+      // Flat circular snow pool. Rotate only around X so the disc stays on the
+      // ground; a later Z spin would tilt it through the snow and clip.
+      const pool = new THREE.Mesh(new THREE.CircleGeometry(4.6, 48), poolMat);
+      pool.rotation.x = -Math.PI / 2;
+      pool.position.set(x + ix * 2.7, 0.038, z + iz * 2.7);
+      rampart.add(pool);
+      wallLightObjs.push(pool);
     };
     for (let t = -MAP_HALF + 10; t <= MAP_HALF - 10; t += 16) {
       placeSconce(t, -MAP_HALF, 0, 1);
@@ -724,7 +768,7 @@ export function createArenaGame(options) {
       placeSconce(MAP_HALF, t, -1, 0);
     }
     [[0, -MAP_HALF + 2.4], [0, MAP_HALF - 2.4], [-MAP_HALF + 2.4, 0], [MAP_HALF - 2.4, 0]].forEach(([x, z]) => {
-      const flood = new THREE.PointLight(0xffb15a, LOW_QUALITY ? 0.7 : 1.15, 22, 2);
+      const flood = new THREE.PointLight(0xffb15a, LOW_QUALITY ? 1.05 : 1.55, 38, 1.45);
       flood.position.set(x, 2.2, z);
       rampart.add(flood);
       wallLightObjs.push(flood);
@@ -828,7 +872,7 @@ export function createArenaGame(options) {
       const tex = new THREE.CanvasTexture(c);
       const repaint = () => { paint(); tex.needsUpdate = true; };
       try { document.fonts?.load('700 100px "Black Ops One"').then(() => { state.fontReady = true; repaint(); }).catch(() => {}); } catch (_) {}
-      const clothMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.9, metalness: 0.05, emissive: 0x161616, emissiveIntensity: 0.32, side: THREE.DoubleSide });
+      const clothMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.62, metalness: 0.08, emissive: 0x1c140c, emissiveIntensity: 0.22, side: THREE.DoubleSide });
 
       const grp = new THREE.Group();
       const banner = new THREE.Mesh(makeClothBanner(w, h), clothMat);
@@ -855,7 +899,57 @@ export function createArenaGame(options) {
       if (wall === "north") grp.position.set(along, cy, -WMID);
       else { grp.position.set(-WMID, cy, along); grp.rotation.y = Math.PI / 2; }
       rampart.add(grp);
-      return { state, repaint };
+      lightBanner(grp, wall, w, h);
+      return { state, repaint, grp };
+    };
+    const lightBanner = (grp, wall, w, h) => {
+      const inward = wall === "north" ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(1, 0, 0);
+      const origin = grp.position.clone();
+      const lampPos = origin.clone().addScaledVector(inward, 0.22);
+      lampPos.y = origin.y + h / 2 + 0.72;
+      const yaw = wall === "north" ? 0 : Math.PI / 2;
+
+      const hood = new THREE.Mesh(hoodGeo, housingMat);
+      hood.position.copy(lampPos);
+      hood.rotation.y = yaw;
+      rampart.add(hood);
+      wallLightObjs.push(hood);
+
+      [-0.74, 0.74].forEach((side) => {
+        const cheek = new THREE.Mesh(cheekGeo, housingMat);
+        cheek.position.copy(lampPos);
+        cheek.position.y -= 0.1;
+        if (wall === "north") cheek.position.x += side;
+        else cheek.position.z += side;
+        cheek.rotation.y = yaw;
+        rampart.add(cheek);
+        wallLightObjs.push(cheek);
+      });
+
+      const strip = new THREE.Mesh(stripGeo, bulbMat);
+      strip.position.copy(lampPos).addScaledVector(inward, 0.04);
+      strip.position.y -= 0.1;
+      strip.rotation.y = yaw;
+      rampart.add(strip);
+      wallLightObjs.push(strip);
+
+      const wash = new THREE.Mesh(new THREE.CircleGeometry(Math.max(2.8, w * 0.28), 40), washMat);
+      wash.position.copy(origin).addScaledVector(inward, 0.2);
+      wash.rotation.y = yaw;
+      rampart.add(wash);
+      wallLightObjs.push(wash);
+
+      const pool = new THREE.Mesh(new THREE.CircleGeometry(5.2, 48), poolMat);
+      pool.rotation.x = -Math.PI / 2;
+      pool.position.copy(origin).addScaledVector(inward, 3.1);
+      pool.position.y = 0.038;
+      rampart.add(pool);
+      wallLightObjs.push(pool);
+
+      const light = new THREE.PointLight(0xffb15a, LOW_QUALITY ? 1.05 : 1.55, 34, 1.4);
+      light.position.copy(lampPos).addScaledVector(inward, 0.7);
+      rampart.add(light);
+      wallLightObjs.push(light);
     };
 
     // Content painters (drawn on top of the cloth ground) --------------------
@@ -895,50 +989,6 @@ export function createArenaGame(options) {
 
     scene.add(rampart);
   }
-
-  // -- Pixelated GULAG ground decals (black pixel squares, random) --------
-  const gulagGroups = [];
-  function makeGulagDecal() {
-    gulagGroups.forEach((g) => {
-      scene.remove(g);
-      disposeObject3D(g);
-    });
-    gulagGroups.length = 0;
-    const CW = 512, CH = 96;
-    const dc = document.createElement("canvas");
-    dc.width = CW; dc.height = CH;
-    const dctx = dc.getContext("2d");
-    dctx.imageSmoothingEnabled = true;
-    dctx.clearRect(0, 0, CW, CH);
-    dctx.fillStyle = "rgba(196, 214, 232, 0.78)";
-    dctx.font = `bold ${Math.round(CH * 0.62)}px monospace`;
-    dctx.textAlign = "center";
-    dctx.textBaseline = "middle";
-    dctx.fillText("THE GULAG", CW / 2, CH / 2);
-    dctx.filter = "blur(1.4px)";
-    dctx.drawImage(dc, 0, 0);
-    dctx.filter = "none";
-    const tex = new THREE.CanvasTexture(dc);
-    tex.magFilter = THREE.LinearFilter;
-    tex.minFilter = THREE.LinearFilter;
-    const mesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(40 * PROP_SCALE, 7.2 * PROP_SCALE),
-      new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, opacity: 0.28 })
-    );
-    mesh.rotation.x = -Math.PI / 2;
-    const safe = MAP_HALF - 22;
-    const grp = new THREE.Group();
-    grp.position.set(
-      (Math.random() - 0.5) * 2 * safe,
-      0.04,
-      (Math.random() - 0.5) * 2 * safe
-    );
-    grp.rotation.y = Math.floor(Math.random() * 4) * (Math.PI / 2);
-    grp.add(mesh);
-    scene.add(grp);
-    gulagGroups.push(grp);
-  }
-
 
   // -- Snow -----------------------------------------------------------------
   const SNOW_COUNT = 1400, SNOW_AREA = 48, SNOW_TOP = 30;
@@ -1466,7 +1516,11 @@ export function createArenaGame(options) {
       for (const m of mats) {
         if (seen.has(m)) continue;
         seen.add(m);
-        if (m.map) m.map.dispose();
+        for (const tex of [m.map, m.bumpMap, m.normalMap, m.roughnessMap, m.emissiveMap, m.metalnessMap, m.alphaMap]) {
+          if (!tex || tex.userData?.shared || seen.has(tex)) continue;
+          seen.add(tex);
+          tex.dispose();
+        }
         m.dispose();
       }
     });
@@ -1541,6 +1595,7 @@ export function createArenaGame(options) {
   let riverHalfW = 0;     // half-width of the river for capsule checks
   let riverFish = [];     // swimming fish — meshes live in mapGroup, animated per frame
   let riverPlane = null;  // blood-red river mesh; kept bright independently of arena dimming
+  let riverFlowMaps = null; // shared tileable ripple normal/roughness, scrolled each frame
   let riverNebulaMat = null; // void-nebula overlay material on the water (twinkled each frame)
   let riverMotes = null;     // drifting star motes riding the current { geo, dists, speeds, lats, posAt, mat }
 
@@ -1583,7 +1638,8 @@ export function createArenaGame(options) {
   }
   // Fish are moving obstacles: they block walking (a blocked fighter just
   // stalls until the fish swims past) but never bullets or line of sight.
-  const FISH_BLOCK_R = 0.85;
+  const FISH_SCALE = 0.55; // 55% of the previous river-fish size
+  const FISH_BLOCK_R = 0.85 * FISH_SCALE;
   function collidesFish(x, z, selfR) {
     for (const F of riverFish) {
       const dx = x - F.g.position.x, dz = z - F.g.position.z;
@@ -1641,6 +1697,7 @@ export function createArenaGame(options) {
     riverHalfW = 0;
     riverFish = []; // meshes were children of mapGroup — already disposed above
     riverPlane = null;
+    riverFlowMaps = null; // shared maps stay cached; the river material is disposed with the mesh
     riverNebulaMat = null; // overlay mesh was a mapGroup child — already disposed
     riverMotes = null;     // motes Points was a mapGroup child — already disposed
     snowEdge = null;       // snow-edge overlay lived in mapGroup and was disposed above
@@ -1926,6 +1983,89 @@ export function createArenaGame(options) {
       solids.push({ x: x + dirX * span * t, z: z + dirZ * span * t, r: solidR, low: true });
     }
   }
+  const riverFlowCache = new Map();
+  function getRiverFlowMaps(anisotropy, lowQuality) {
+    const size = lowQuality ? 128 : 256;
+    const key = `${size}:${anisotropy}`;
+    if (riverFlowCache.has(key)) return riverFlowCache.get(key);
+    const normal = document.createElement("canvas");
+    const rough = document.createElement("canvas");
+    normal.width = normal.height = rough.width = rough.height = size;
+    const nctx = normal.getContext("2d");
+    const rctx = rough.getContext("2d");
+    const nImg = nctx.createImageData(size, size);
+    const rImg = rctx.createImageData(size, size);
+    const heights = new Float32Array(size * size);
+    const hash = (ix, iy, seed) => {
+      let n = Math.imul(ix | 0, 374761393) ^ Math.imul(iy | 0, 668265263) ^ Math.imul(seed | 0, 1442695041);
+      n = Math.imul(n ^ (n >>> 13), 1274126177);
+      return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+    };
+    const fade = (t) => t * t * (3 - 2 * t);
+    const noise = (x, y, period, seed) => {
+      const x0 = Math.floor(x), y0 = Math.floor(y);
+      const fx = fade(x - x0), fy = fade(y - y0);
+      const wrap = (v) => ((v % period) + period) % period;
+      const v00 = hash(wrap(x0), wrap(y0), seed);
+      const v10 = hash(wrap(x0 + 1), wrap(y0), seed);
+      const v01 = hash(wrap(x0), wrap(y0 + 1), seed);
+      const v11 = hash(wrap(x0 + 1), wrap(y0 + 1), seed);
+      const a = v00 + (v10 - v00) * fx;
+      const b = v01 + (v11 - v01) * fx;
+      return a + (b - a) * fy;
+    };
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const u = (x / size) * 8;
+        const v = (y / size) * 8;
+        const broad = noise(u, v, 8, 21);
+        const fine = noise(u * 2.6, v * 2.6, 21, 37);
+        const ripple = Math.sin((x / size) * Math.PI * 10 + broad * 4.2)
+          + Math.sin((y / size) * Math.PI * 7 - fine * 3.1) * 0.55;
+        heights[y * size + x] = broad * 0.45 + fine * 0.25 + (ripple * 0.5 + 0.5) * 0.3;
+      }
+    }
+    const sample = (x, y) => heights[((y + size) % size) * size + ((x + size) % size)];
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const dx = (sample(x + 1, y) - sample(x - 1, y)) * 3.4;
+        const dy = (sample(x, y + 1) - sample(x, y - 1)) * 3.4;
+        let nx = -dx, ny = -dy, nz = 1;
+        const len = Math.hypot(nx, ny, nz) || 1;
+        nx /= len; ny /= len; nz /= len;
+        const i = (y * size + x) * 4;
+        nImg.data[i] = Math.round((nx * 0.5 + 0.5) * 255);
+        nImg.data[i + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+        nImg.data[i + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+        nImg.data[i + 3] = 255;
+        const h = heights[y * size + x];
+        const rv = Math.round((0.22 + (1 - h) * 0.18) * 255);
+        rImg.data[i] = rImg.data[i + 1] = rImg.data[i + 2] = rv;
+        rImg.data[i + 3] = 255;
+      }
+    }
+    nctx.putImageData(nImg, 0, 0);
+    rctx.putImageData(rImg, 0, 0);
+    const makeShared = (canvas, repeat) => {
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(repeat, repeat);
+      tex.magFilter = THREE.LinearFilter;
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.generateMipmaps = true;
+      tex.anisotropy = anisotropy;
+      tex.userData = tex.userData || {};
+      tex.userData.shared = true;
+      tex.needsUpdate = true;
+      return tex;
+    };
+    const pack = {
+      normal: makeShared(normal, 7.5),
+      roughness: makeShared(rough, 7.5),
+    };
+    riverFlowCache.set(key, pack);
+    return pack;
+  }
   function buildRiver(rng) {
     const hw    = 7 + rng() * 5;                    // half-width 7–12 → river 14–24 u wide
     riverHalfW  = hw;
@@ -2013,38 +2153,117 @@ export function createArenaGame(options) {
       }
     };
 
-    rctx.save(); rctx.strokeStyle = "rgba(53,4,6,0.78)";
-    rctx.lineWidth = lw + 10; rctx.lineCap = "round"; rctx.lineJoin = "round";
-    drawPath(); rctx.stroke(); rctx.restore();
+    // One unified blood-red channel, bank to bank. Fine ripples, micro-variation,
+    // and a soft wet sheen are baked into the same fill so the river never
+    // reads as two stacked bands.
+    rctx.clearRect(0, 0, CS, CS);
+    rctx.save();
+    rctx.strokeStyle = "#ffffff";
+    rctx.lineWidth = lw;
+    rctx.lineCap = "round";
+    rctx.lineJoin = "round";
+    drawPath();
+    rctx.stroke();
+    rctx.restore();
 
-    // Dark shaded bank rim — peeks out from under the blood-red stroke
-    rctx.save(); rctx.strokeStyle = "rgba(53,4,6,0.92)";
-    rctx.lineWidth = lw + 4; rctx.lineCap = "round"; rctx.lineJoin = "round";
-    drawPath(); rctx.stroke(); rctx.restore();
-
-    // Whole river painted in deep blood red, bank to bank
-    rctx.save(); rctx.strokeStyle = "rgba(92,8,12,0.96)";
-    rctx.lineWidth = lw; rctx.lineCap = "round"; rctx.lineJoin = "round";
-    drawPath(); rctx.stroke(); rctx.restore();
-
-    // Slightly richer centre so the channel reads wet without turning coral
-    rctx.save(); rctx.strokeStyle = "rgba(122,12,18,0.55)";
-    rctx.lineWidth = lw * 0.42; rctx.lineCap = "round"; rctx.lineJoin = "round";
-    drawPath(); rctx.stroke(); rctx.restore();
-
-    // Subtle dark glossy sheen — baked into the texture, zero runtime cost
-    rctx.fillStyle = "rgba(122,12,18,0.32)";
-    for (let i = 0; i < 110; i++) {
-      const sp = sampledPts[Math.floor(rng() * sampledPts.length)];
-      const u = toU(sp.x) + (rng() * 2 - 1) * lw * 0.34;
-      const v = toV(sp.z) + (rng() * 2 - 1) * lw * 0.34;
-      rctx.fillRect(u, v, 1.6 + rng() * 1.6, 1);
+    const mask = rctx.getImageData(0, 0, CS, CS);
+    const riverImg = rctx.createImageData(CS, CS);
+    const toWorld = (p) => (p / CS) * MAP_WORLD - MAP_HALF;
+    const riverHash = (ix, iy) => {
+      let n = Math.imul(ix | 0, 374761393) ^ Math.imul(iy | 0, 668265263) ^ 0x9e3779b9;
+      n = Math.imul(n ^ (n >>> 13), 1274126177);
+      return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+    };
+    const riverNoise = (x, y) => {
+      const x0 = Math.floor(x), y0 = Math.floor(y);
+      const fx = x - x0, fy = y - y0;
+      const sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
+      const v00 = riverHash(x0, y0), v10 = riverHash(x0 + 1, y0);
+      const v01 = riverHash(x0, y0 + 1), v11 = riverHash(x0 + 1, y0 + 1);
+      const a = v00 + (v10 - v00) * sx;
+      const b = v01 + (v11 - v01) * sx;
+      return a + (b - a) * sy;
+    };
+    const riverCum = [0];
+    for (let i = 1; i < sampledPts.length; i++) {
+      riverCum.push(riverCum[i - 1] + Math.hypot(
+        sampledPts[i].x - sampledPts[i - 1].x,
+        sampledPts[i].z - sampledPts[i - 1].z
+      ));
     }
+    const nearestRiver = (wx, wz) => {
+      let minD = Infinity, along = 0, signed = 0;
+      for (let i = 0; i < sampledPts.length - 1; i++) {
+        const a = sampledPts[i], b = sampledPts[i + 1];
+        const abx = b.x - a.x, abz = b.z - a.z;
+        const len2 = abx * abx + abz * abz || 1e-6;
+        let t = ((wx - a.x) * abx + (wz - a.z) * abz) / len2;
+        t = Math.max(0, Math.min(1, t));
+        const px = a.x + abx * t, pz = a.z + abz * t;
+        const dx = wx - px, dz = wz - pz;
+        const d = Math.hypot(dx, dz);
+        if (d < minD) {
+          minD = d;
+          const len = Math.sqrt(len2);
+          along = riverCum[i] + t * len;
+          signed = (dx * -abz + dz * abx) / (len || 1);
+        }
+      }
+      return { minD, along, signed };
+    };
+    const clampByte = (v) => Math.max(0, Math.min(255, Math.round(v)));
+    for (let y = 0; y < CS; y++) {
+      for (let x = 0; x < CS; x++) {
+        const i = (y * CS + x) * 4;
+        const cover = mask.data[i + 3] / 255;
+        if (cover <= 0.01) continue;
+        const wx = toWorld(x + 0.5);
+        const wz = toWorld(y + 0.5);
+        const { minD, along, signed } = nearestRiver(wx, wz);
+        const nBroad = riverNoise(wx * 0.22, wz * 0.22);
+        const nFine = riverNoise(wx * 0.95 + 17, wz * 0.95 - 9);
+        const nGrain = riverNoise(wx * 2.4 - 4, wz * 2.4 + 6);
+        const flow = along * 0.42 + signed * 0.11;
+        const ripple = Math.sin(flow + nBroad * 3.4) * 0.55
+          + Math.sin(flow * 1.85 - signed * 0.28 + nFine * 2.1) * 0.45;
+        const current = Math.sin(along * 0.9 + nFine * 2.6) * 0.5 + 0.5;
+        const pocket = Math.max(0, 0.55 - nBroad) * 18;
+        const micro = (nFine - 0.5) * 14 + (nGrain - 0.5) * 10 + (current - 0.5) * 9;
+        const sheen = Math.max(0, -ripple) ** 1.35 * 16;
+        const glint = Math.max(0, ripple) ** 1.9 * 12;
+        // Soft recessed bank: same blood-red family, only a narrow contact shade.
+        const bank = Math.max(0, (minD - hw * 0.86) / (hw * 0.14));
+        const recess = bank * bank * 12;
+        riverImg.data[i] = clampByte(68 + micro - sheen + glint * 0.5 - pocket - recess);
+        riverImg.data[i + 1] = clampByte(7 + micro * 0.1 - sheen * 0.14 + glint * 0.06 - pocket * 0.1 - recess * 0.16);
+        riverImg.data[i + 2] = clampByte(10 + micro * 0.08 - sheen * 0.1 + glint * 0.07 - pocket * 0.08 - recess * 0.12);
+        riverImg.data[i + 3] = Math.round(cover * 245);
+      }
+    }
+    rctx.putImageData(riverImg, 0, 0);
 
     const tex   = new THREE.CanvasTexture(rc);
+    tex.magFilter = THREE.LinearFilter;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.generateMipmaps = true;
+    tex.anisotropy = snowAnisotropy;
+    const flowMaps = getRiverFlowMaps(snowAnisotropy, LOW_QUALITY);
+    riverFlowMaps = flowMaps;
     const plane = new THREE.Mesh(
       new THREE.PlaneGeometry(MAP_WORLD, MAP_WORLD),
-      new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }),
+      new THREE.MeshStandardMaterial({
+        map: tex,
+        emissive: 0x3a060a,
+        emissiveIntensity: 0.4,
+        normalMap: flowMaps.normal,
+        normalScale: new THREE.Vector2(0.88, 0.88),
+        roughnessMap: flowMaps.roughness,
+        roughness: 0.3,
+        metalness: 0.08,
+        transparent: true,
+        depthWrite: false,
+        alphaTest: 0.04,
+      }),
     );
     plane.rotation.x = -Math.PI / 2;
     plane.position.y  = 0.05;
@@ -2153,7 +2372,7 @@ export function createArenaGame(options) {
       const mat = new THREE.MeshStandardMaterial({
         color: fishColor,
         emissive: fishColor,
-        emissiveIntensity: 0.72,
+        emissiveIntensity: 0.92,
         roughness: 0.55, metalness: 0.35,
       });
       const fishG = new THREE.Group();
@@ -2164,7 +2383,7 @@ export function createArenaGame(options) {
       tail.scale.y = 0.5;
       tail.position.set(-0.85, 0, 0);
       fishG.add(body, tail);
-      fishG.scale.setScalar(PROP_SCALE);
+      fishG.scale.setScalar(PROP_SCALE * FISH_SCALE);
       fishG.position.y = 0.09; // just above the water plane (y = 0.05)
       fishG.userData.arenaKeep = true;
       mapGroup.add(fishG);
@@ -2237,7 +2456,7 @@ export function createArenaGame(options) {
         q.setFromEuler(e.set((rng() * 2 - 1) * 0.14, rng() * Math.PI, (rng() * 2 - 1) * 0.14));
         m4.compose(p.set(rx, 0, rz), q, s.set(PROP_SCALE, (0.7 + rng() * 0.9) * PROP_SCALE, PROP_SCALE));
         reeds.setMatrixAt(placed, m4);
-        reeds.setColorAt(placed, col.setHex(rng() < 0.4 ? 0x7d8a44 : 0x5d7036));
+        reeds.setColorAt(placed, col.setHex(rng() < 0.45 ? 0x3a3428 : 0x2a261c));
         placed++;
       }
       reeds.count = placed;
@@ -2270,6 +2489,76 @@ export function createArenaGame(options) {
       pads.count = padCount;
       pads.userData.arenaKeep = true;
       mapGroup.add(pads);
+
+      // Winter bank dressing: frosted grass, wet stones, rocky clumps, and
+      // snow-dusted twigs. All instanced, decorative only — no collision.
+      const bankMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92, metalness: 0.02 });
+      const placeBank = (meshInst, count, distMin, distMax, y, scaleFn, colorFn) => {
+        let n = 0;
+        for (let attempt = 0; attempt < count * 8 && n < count; attempt++) {
+          const i = 1 + Math.floor(rng() * (sampledPts.length - 1));
+          const a = sampledPts[i - 1], b = sampledPts[i];
+          const dx = b.x - a.x, dz = b.z - a.z, len = Math.hypot(dx, dz) || 1;
+          const side = rng() < 0.5 ? 1 : -1;
+          const d = distMin + rng() * (distMax - distMin);
+          const rx = b.x + (-dz / len) * d * side + (rng() * 2 - 1) * 0.45;
+          const rz = b.z + (dx / len) * d * side + (rng() * 2 - 1) * 0.45;
+          if (Math.abs(rx) > MAP_HALF - 1.2 || Math.abs(rz) > MAP_HALF - 1.2) continue;
+          if (collidesSolid(rx, rz, 0.35)) continue;
+          scaleFn(rx, rz, n);
+          meshInst.setColorAt(n, colorFn());
+          n++;
+        }
+        meshInst.count = n;
+        meshInst.userData.arenaKeep = true;
+        mapGroup.add(meshInst);
+      };
+
+      const grassGeo = new THREE.BoxGeometry(0.05, 0.55, 0.05);
+      grassGeo.translate(0, 0.28, 0);
+      const grass = new THREE.InstancedMesh(grassGeo, bankMat, 90);
+      grass.castShadow = false;
+      grass.receiveShadow = true;
+      placeBank(grass, 90, hw + 0.35, hw + 2.1, 0, (rx, rz, n) => {
+        q.setFromEuler(e.set((rng() * 2 - 1) * 0.22, rng() * Math.PI, (rng() * 2 - 1) * 0.22));
+        const h = (0.75 + rng() * 0.7) * PROP_SCALE;
+        m4.compose(p.set(rx, 0, rz), q, s.set(PROP_SCALE, h, PROP_SCALE));
+        grass.setMatrixAt(n, m4);
+      }, () => col.setHex(rng() < 0.5 ? 0xc9c2a4 : 0xa8a48c));
+
+      const stoneGeo = new THREE.DodecahedronGeometry(0.22, 0);
+      const stones = new THREE.InstancedMesh(stoneGeo, bankMat, 48);
+      stones.castShadow = false;
+      stones.receiveShadow = true;
+      placeBank(stones, 48, hw * 0.78, hw + 1.5, 0.04, (rx, rz, n) => {
+        q.setFromEuler(e.set(rng() * 0.6, rng() * Math.PI, rng() * 0.6));
+        const sc = (0.75 + rng() * 0.85) * PROP_SCALE;
+        m4.compose(p.set(rx, 0.05, rz), q, s.set(sc, sc * 0.55, sc));
+        stones.setMatrixAt(n, m4);
+      }, () => col.setHex(rng() < 0.5 ? 0x4a4742 : 0x5c5852));
+
+      const rockGeo = new THREE.DodecahedronGeometry(0.48, 0);
+      const rocks = new THREE.InstancedMesh(rockGeo, bankMat, 16);
+      rocks.castShadow = false;
+      rocks.receiveShadow = true;
+      placeBank(rocks, 16, hw + 0.8, hw + 2.4, 0.1, (rx, rz, n) => {
+        q.setFromEuler(e.set(rng() * 0.4, rng() * Math.PI, rng() * 0.4));
+        const sc = (0.7 + rng() * 0.55) * PROP_SCALE;
+        m4.compose(p.set(rx, 0.12, rz), q, s.set(sc, sc * 0.62, sc));
+        rocks.setMatrixAt(n, m4);
+      }, () => col.setHex(rng() < 0.5 ? 0x6a6660 : 0x7a756c));
+
+      const twigGeo = new THREE.CylinderGeometry(0.025, 0.035, 0.7, 4);
+      twigGeo.rotateZ(Math.PI / 2);
+      const twigs = new THREE.InstancedMesh(twigGeo, bankMat, 28);
+      twigs.castShadow = false;
+      twigs.receiveShadow = true;
+      placeBank(twigs, 28, hw + 0.4, hw + 2.0, 0.04, (rx, rz, n) => {
+        q.setFromEuler(e.set(0, rng() * Math.PI, (rng() * 2 - 1) * 0.2));
+        const sc = (0.7 + rng() * 0.6) * PROP_SCALE;
+        m4.compose(p.set(rx, 0.05, rz), q, s.set(sc, sc, sc));
+        twigs.setMatrixAt(n, m4);
+      }, () => col.setHex(rng() < 0.55 ? 0xd8dde4 : 0x6a5844));
     }
   }
   // Paints a transparent biome-tint overlay the same size as the arena floor.
@@ -3690,7 +3979,6 @@ export function createArenaGame(options) {
     renderer.setClearColor(theme.bg, 1);
     scene.background = skyTex;
     applyFog();
-    if (name === "game") makeGulagDecal();
     applySnowStyle();
     if ("game" !== currentMapVariant) {
       currentMapVariant = "game";
@@ -3706,11 +3994,10 @@ export function createArenaGame(options) {
   }
 
   // Home / lobby background: dress the idle arena with the full map — river,
-  // trees, snow peaks, corner towers — plus the GULAG ground mark, so the
-  // landing page shows the real arena instead of an empty grid.
+  // trees, snow peaks, corner towers — so the landing page shows the real
+  // arena instead of an empty grid.
   function idleArena() {
     generateMap("home-showcase");
-    makeGulagDecal();
     buildMinimapStatic();
   }
 
@@ -4014,7 +4301,13 @@ export function createArenaGame(options) {
     }
 
     // River void-nebula — twinkle the surface overlay, drift the star motes.
-    if (riverNebulaMat) riverNebulaMat.opacity = 0.6 + 0.28 * Math.sin(t * 1.4);
+    if (riverNebulaMat) riverNebulaMat.opacity = 0.16 + 0.08 * Math.sin(t * 1.4);
+    if (riverFlowMaps) {
+      riverFlowMaps.normal.offset.x = t * 0.018;
+      riverFlowMaps.normal.offset.y = t * 0.011;
+      riverFlowMaps.roughness.offset.x = t * 0.018;
+      riverFlowMaps.roughness.offset.y = t * 0.011;
+    }
     if (riverMotes) {
       const arr = riverMotes.geo.attributes.position;
       for (let i = 0; i < riverMotes.dists.length; i++) {
@@ -4049,9 +4342,9 @@ export function createArenaGame(options) {
   function applyVisualFlags(next) {
     visualFlags = { ...VISUAL_DEFAULTS, ...(next || {}) };
     if (visualFlags.dimming) {
-      ambient.color.setHex(0x9aabbe); ambient.intensity = 0.26;
-      hemi.intensity = 0.2;
-      sun.color.setHex(0xd7e0ec); sun.intensity = 0.36;
+      ambient.color.setHex(0x9aabbe); ambient.intensity = 0.21;
+      hemi.intensity = 0.16;
+      sun.color.setHex(0xd7e0ec); sun.intensity = 0.29;
     } else {
       ambient.color.setHex(0xffffff); ambient.intensity = 0.85;
       hemi.intensity = 0;
@@ -4072,11 +4365,14 @@ export function createArenaGame(options) {
     for (const child of mapGroup.children) {
       child.visible = child.userData.arenaKeep ? true : !!visualFlags.props;
     }
-    if (riverPlane) riverPlane.material.color.setHex(visualFlags.brightRiver ? 0xffffff : 0x6a3030);
-    if (riverNebulaMat) riverNebulaMat.opacity = visualFlags.brightRiver ? 0.28 : 0.08;
+    if (riverPlane) {
+      riverPlane.material.color.setHex(visualFlags.brightRiver ? 0xffffff : 0x6a3030);
+      riverPlane.material.emissiveIntensity = visualFlags.brightRiver ? 0.4 : 0.14;
+    }
+    if (riverNebulaMat) riverNebulaMat.opacity = visualFlags.brightRiver ? 0.12 : 0.04;
     for (const fish of riverFish) {
       fish.g.traverse((o) => {
-        if (o.material?.emissive) o.material.emissiveIntensity = visualFlags.brightFish ? 0.72 : 0;
+        if (o.material?.emissive) o.material.emissiveIntensity = visualFlags.brightFish ? 0.92 : 0;
       });
     }
     setFighterBright(player, visualFlags.brightPlayers);
@@ -4115,11 +4411,6 @@ export function createArenaGame(options) {
       controllable = mode === "player";
     },
     setMapVariant(_variant) { applyTheme("game"); },
-    setSnowChoice(choice) {
-      applySnowStyle(choice);
-      try { localStorage.setItem("gulag_snow_choice", String(snowChoice)); } catch (_) { /* ignore */ }
-    },
-    getSnowChoice() { return snowChoice; },
     showMapToggle(_on) {},
     showRaiderCount(on) { raiderCountCtrl.classList.toggle("hidden", !on); },
     setAiCount(n) {
@@ -4666,7 +4957,6 @@ function stubApi() {
     setMapVariant: noop, showMapToggle: noop, showRaiderCount: noop, setAiCount: noop,
     setPing: noop, openSettings: noop, setPlayerAppearance: noop,
     showHomeScene: noop,
-    setSnowChoice: noop, getSnowChoice: () => 2,
     mountAppearancePreview: () => null
   };
 }

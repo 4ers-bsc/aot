@@ -1677,47 +1677,6 @@ body:has(.game-over:not(.hidden)) .arena-canvas {
   color: #0d0708;
 }
 
-.snow-switch {
-  position: fixed;
-  left: 16px;
-  bottom: 108px;
-  z-index: 42;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 5px 6px 5px 10px;
-  border: 1px solid rgba(196, 32, 42, 0.55);
-  border-radius: 999px;
-  background: rgba(10, 4, 6, 0.78);
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45);
-  backdrop-filter: blur(12px);
-  pointer-events: auto;
-}
-.snow-switch-label {
-  margin-right: 4px;
-  font-family: var(--font-head);
-  font-size: 10px;
-  letter-spacing: 0.16em;
-  color: #d8ccc8;
-}
-.snow-switch button {
-  border: 1px solid rgba(180, 70, 78, 0.35);
-  border-radius: 999px;
-  background: rgba(8, 4, 5, 0.7);
-  color: #e8d4d6;
-  font-family: var(--font-head);
-  font-size: 10px;
-  letter-spacing: 0.08em;
-  padding: 4px 8px;
-  cursor: pointer;
-}
-.snow-switch button.active {
-  background: linear-gradient(180deg, #b4333b 0%, #8e1c24 52%, #641218 100%);
-  border-color: rgba(168, 64, 70, 0.55);
-  color: #f4e8e6;
-}
-body.in-game .snow-switch { bottom: 16px; }
-
 /* ===== Top-left status log ===== */
 .log-feed {
   position: fixed;
