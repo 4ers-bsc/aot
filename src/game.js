@@ -12,7 +12,10 @@ import { escapeHtml } from "./utils.js";
 import { APPEARANCE_PRESETS } from "./appearance.js";
 import { WALL_THEME } from "./wallThemes.js";
 import { getSnowPack, warmSnowPacks } from "./snowStyles.js";
-import { buildOuterTerrain } from "./outerTerrain.js";
+import {
+  buildOuterTerrain, OUTER_TERRAIN_DEFAULTS,
+  OUTER_BRIGHTNESS_MIN, OUTER_BRIGHTNESS_MAX,
+} from "./outerTerrain.js";
 import { initSfx, setSfxEnabled, playSfx, setWaterLoop } from "./sound.js";
 import { generateArena } from "../shared/sim/arena.js";
 import { createInputLog, predictFromSnapshot } from "./net/prediction.js";
@@ -3954,6 +3957,7 @@ export function createArenaGame(options) {
   }
   muteBtn.addEventListener("click", () => applySound(!settings.sound));
 
+  hud.bindOuterTerrain(outerTerrain);
   hud.bindSettings({
     settings, applyFog, applyMsaa, refreshHud, onSound: applySound,
     onCenter: () => { if (settings.centerCamera) following = true; },
@@ -4898,6 +4902,7 @@ export function createArenaGame(options) {
       aiRaiders.forEach((r) => r.bar.el.remove());
       clearOpponents();
       hud.root.remove();
+      overlay.remove(); // settings overlay lives on <body>
       // Release everything still attached to the scene (ground + its canvas
       // texture, walls, snow, map objects, fighters, projectiles) before
       // dropping the GL context.
@@ -4978,8 +4983,11 @@ function buildHud() {
   const rivalsEl = add('<div class="game-rivals game-ui">--</div>');
   const fpsEl = add('<div class="game-fps game-ui">FPS --</div>');
   const pingEl = add('<div class="game-ping game-ui">-- ms</div>');
+  // Not tagged .game-ui and moved to <body> below so Settings (incl. the
+  // Outside Terrain controls) can also open from the home/lobby nav menu,
+  // where the HUD root is display:none.
   const overlay = add(`
-    <div class="overlay game-ui">
+    <div class="overlay" id="settingsOverlay">
       <div class="panel">
         <div class="panel-head">Settings<button class="close">&times;</button></div>
         <div class="tabs">
@@ -5000,6 +5008,12 @@ function buildHud() {
           <div class="row"><span>FPS Counter</span><button class="toggle" data-setting="fps"></button></div>
           <div class="row"><span>Ping</span><button class="toggle" data-setting="ping"></button></div>
           <div class="row"><span>Location</span><button class="toggle" data-setting="location"></button></div>
+          <div class="divider"></div>
+          <div class="section">OUTSIDE TERRAIN</div>
+          <div class="row"><span>Tone</span><div class="seg" role="group" aria-label="Outside tone"><button type="button" data-outer-tone="greyish" aria-pressed="false">Greyish</button><button type="button" data-outer-tone="blackish" aria-pressed="false">Blackish</button></div></div>
+          <div class="row"><span>Brightness</span><div class="outer-range"><input type="range" data-outer-brightness min="${OUTER_BRIGHTNESS_MIN}" max="${OUTER_BRIGHTNESS_MAX}" step="0.05" value="1" aria-label="Outside brightness" /><output data-outer-brightness-val>100%</output></div></div>
+          <div class="row"><span>Extent</span><div class="seg" role="group" aria-label="Outside extent"><button type="button" data-outer-extent="off" aria-pressed="false">Off</button><button type="button" data-outer-extent="tight" aria-pressed="false">Tight</button><button type="button" data-outer-extent="normal" aria-pressed="false">Normal</button><button type="button" data-outer-extent="wide" aria-pressed="false">Wide</button></div></div>
+          <div class="row outer-reset-row"><button type="button" class="cycle outer-reset" data-outer-reset>Reset outside</button></div>
         </div>
         <div class="tab-body hidden keys-list" data-body="keys">
           <div class="row"><span>Move</span><span class="k">click tile</span></div>
@@ -5018,6 +5032,7 @@ function buildHud() {
       </div>
     </div>`);
   const renderDistBtn = overlay.querySelector("[data-rd]");
+  document.body.appendChild(overlay);
 
   // Tabs + open/close
   overlay.querySelectorAll(".tab").forEach((tab) => {
@@ -5032,6 +5047,27 @@ function buildHud() {
   // overlay only when no menu callback was provided.
   overlay.querySelector(".close").addEventListener("click", () => overlay.classList.remove("show"));
   overlay.addEventListener("pointerdown", (e) => { if (e.target === overlay) overlay.classList.remove("show"); });
+
+  // Outside Terrain controls -> live outer terrain config (persisted in
+  // localStorage by outerTerrain.js). Pure UI wiring; no per-frame work.
+  function bindOuterTerrain(terrain) {
+    if (!terrain?.userData?.setConfig) return;
+    const toneBtns = overlay.querySelectorAll("[data-outer-tone]");
+    const extBtns = overlay.querySelectorAll("[data-outer-extent]");
+    const range = overlay.querySelector("[data-outer-brightness]");
+    const out = overlay.querySelector("[data-outer-brightness-val]");
+    const sync = (cfg) => {
+      toneBtns.forEach((b) => { const on = b.dataset.outerTone === cfg.tone; b.classList.toggle("active", on); b.setAttribute("aria-pressed", String(on)); });
+      extBtns.forEach((b) => { const on = b.dataset.outerExtent === cfg.extent; b.classList.toggle("active", on); b.setAttribute("aria-pressed", String(on)); });
+      range.value = String(cfg.brightness);
+      out.textContent = Math.round(cfg.brightness * 100) + "%";
+    };
+    toneBtns.forEach((b) => b.addEventListener("click", () => sync(terrain.userData.setConfig({ tone: b.dataset.outerTone }))));
+    extBtns.forEach((b) => b.addEventListener("click", () => sync(terrain.userData.setConfig({ extent: b.dataset.outerExtent }))));
+    range.addEventListener("input", () => sync(terrain.userData.setConfig({ brightness: Number(range.value) })));
+    overlay.querySelector("[data-outer-reset]")?.addEventListener("click", () => sync(terrain.userData.setConfig({ ...OUTER_TERRAIN_DEFAULTS })));
+    sync(terrain.userData.getConfig());
+  }
 
   function bindSettings(ctx) {
     overlay.querySelectorAll(".toggle").forEach((t) => {
@@ -5055,7 +5091,7 @@ function buildHud() {
     });
   }
 
-  return { root, coords, matchTimerEl, matchNoEl, mmCanvas, hotbar, slots, rivalsEl, fpsEl, pingEl, overlay, renderDistBtn, bindSettings, raiderCountCtrl, raiderCountEl, scorePanel, weaponPanel, keysInfoPanel, gearBtn, muteBtn, dashPill };
+  return { root, coords, matchTimerEl, matchNoEl, mmCanvas, hotbar, slots, rivalsEl, fpsEl, pingEl, overlay, renderDistBtn, bindSettings, bindOuterTerrain, raiderCountCtrl, raiderCountEl, scorePanel, weaponPanel, keysInfoPanel, gearBtn, muteBtn, dashPill };
 }
 
 function clamp(v, min, max) {
