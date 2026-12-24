@@ -1414,8 +1414,9 @@ export function createArenaGame(options) {
       }
     };
   }
-  // Procedural canvas maps for degentx. Each body owns its textures so
-  // disposeObject3D can free them with the fighter that created them.
+  // Procedural canvas maps for the ape skins (degentx, degenty). Each body
+  // owns its textures so disposeObject3D can free them with the fighter that
+  // created them.
   function makeCanvasTex(size, paint) {
     const c = document.createElement("canvas");
     c.width = c.height = size;
@@ -1497,6 +1498,72 @@ export function createArenaGame(options) {
     mesh.material.map = tex;
     mesh.material.metalness = 0.38;
     mesh.material.roughness = 0.32;
+    mesh.material.needsUpdate = true;
+    return mesh;
+  }
+  function paintMosaic(x, size) {
+    x.fillStyle = "#0818d8";
+    x.fillRect(0, 0, size, size);
+    const colors = ["#ff2d9a", "#ff7a1a", "#3dffb0", "#111111", "#ff4ec8", "#7cff6a", "#ff9a3c", "#00e5ff", "#0000cc"];
+    const cell = 4;
+    for (let py = 0; py < size; py += cell) {
+      for (let px = 0; px < size; px += cell) {
+        const n = (px * 13 + py * 7 + ((px * py) % 17)) % 11;
+        if (n < 6) {
+          x.fillStyle = colors[n % colors.length];
+          x.fillRect(px, py, cell, cell);
+        }
+      }
+    }
+  }
+  function paintCamo(x, size) {
+    x.fillStyle = "#6b4423";
+    x.fillRect(0, 0, size, size);
+    const speck = ["#3d2614", "#8a5a32", "#c4a06a", "#2a1a0c", "#a07040"];
+    for (let i = 0; i < 80; i++) {
+      x.fillStyle = speck[i % speck.length];
+      x.fillRect((i * 11) % size, (i * 17) % size, 2 + (i % 3), 2 + ((i * 3) % 3));
+    }
+  }
+  function paintLens(x, size) {
+    x.fillStyle = "#6a1018";
+    x.fillRect(0, 0, size, size);
+    for (let i = 0; i < 40; i++) {
+      x.fillStyle = i % 2 ? "#3a080c" : "#8a1820";
+      x.fillRect((i * 7) % size, (i * 11) % size, 2, 2);
+    }
+  }
+  function paintSprayCan(x, size) {
+    x.fillStyle = "#0a0a0c";
+    x.fillRect(0, 0, size, size);
+    x.strokeStyle = "#39ff14";
+    x.lineWidth = 1.4;
+    for (let i = 0; i < 14; i++) {
+      x.beginPath();
+      x.moveTo((i * 9) % size, 0);
+      x.lineTo(((i * 9) + 10) % size, size);
+      x.stroke();
+    }
+    x.fillStyle = "#7cff3a";
+    for (let i = 0; i < 22; i++) {
+      x.fillRect((i * 5) % size, (i * 8) % size, 2, 3);
+    }
+    x.fillStyle = "#c42828";
+    x.fillRect(0, size - 6, size, 4);
+  }
+  const MOSAIC_TILE = 0.42;
+  function mosaicUv(mesh, w, h, d, tex) {
+    const uv = mesh.geometry.attributes.uv;
+    [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]].forEach(([fu, fv], f) => {
+      const ou = ((w * 7 + h * 3 + f) % 10) / 10, ov = ((d * 5 + f * 2) % 10) / 10;
+      for (let i = f * 4; i < f * 4 + 4; i++) {
+        uv.setXY(i, ou + uv.getX(i) * fu / MOSAIC_TILE, ov + uv.getY(i) * fv / MOSAIC_TILE);
+      }
+    });
+    mesh.material.map = tex;
+    mesh.material.color.setHex(0xffffff);
+    mesh.material.metalness = 0.08;
+    mesh.material.roughness = 0.72;
     mesh.material.needsUpdate = true;
     return mesh;
   }
@@ -1742,7 +1809,142 @@ export function createArenaGame(options) {
       }
     };
   }
-  const BODY_BUILDERS = { 1: buildMartialBody, 2: buildKnightBody, 3: buildDegentxBody };
+  // Style "4": degenty — cobalt ape in a neon pixel-glitch mosaic, stark white
+  // face, crimson rectangular shades, brown camo bow tie, and a black spray
+  // can wrapped in acid-green crackle. Same voxel pipeline and limb pivots as
+  // degentx so walk, attack and weapon holds stay shared.
+  function buildDegentyBody(P) {
+    const mosaic = makeCanvasTex(64, paintMosaic);
+    const suit = (w, h, d, color) => mosaicUv(box(w, h, d, color), w, h, d, mosaic);
+    const suitLimb = (w, h, d, color) => {
+      const l = limb(w, h, d, color);
+      mosaicUv(l.mesh, w, h, d, mosaic);
+      return l;
+    };
+    const white = (w, h, d) => {
+      const m = box(w, h, d, P.skin);
+      m.material.roughness = 0.94;
+      m.material.metalness = 0.02;
+      return m;
+    };
+    const pixel = (w, h, d, color) => {
+      const m = box(w, h, d, color);
+      m.material.roughness = 0.55;
+      m.material.metalness = 0.05;
+      return m;
+    };
+
+    // Legs — mosaic trousers and cobalt shoes
+    const legL = suitLimb(0.36, 0.70, 0.36, P.pants), legR = suitLimb(0.36, 0.70, 0.36, P.pants);
+    legL.position.set(-0.22, 0.94, 0); legR.position.set(0.22, 0.94, 0);
+    const shoeL = suit(0.36, 0.16, 0.54, P.pants); shoeL.position.set(0, -0.86, 0.09);
+    const shoeR = suit(0.36, 0.16, 0.54, P.pants); shoeR.position.set(0, -0.86, 0.09);
+    legL.add(shoeL); legR.add(shoeR);
+
+    // Jacket — broad mosaic body, padded shoulders, skirt over the hips
+    const torso = suit(1.08, 1.02, 0.62, P.gi); torso.position.y = 1.42;
+    const skirt = suit(1.08, 0.28, 0.64, P.gi); skirt.position.y = 0.80;
+    const padL = suit(0.34, 0.20, 0.40, P.gi); padL.position.set(-0.68, 1.90, 0);
+    const padR = suit(0.34, 0.20, 0.40, P.gi); padR.position.set( 0.68, 1.90, 0);
+
+    // Brown speckled camo bow tie at the collar
+    const camoTex = makeCanvasTex(32, paintCamo);
+    const bowC = box(0.10, 0.10, 0.06, P.trim); bowC.position.set(0, 1.90, 0.34);
+    const bowL = box(0.16, 0.12, 0.05, P.trim); bowL.position.set(-0.12, 1.90, 0.33);
+    const bowR = box(0.16, 0.12, 0.05, P.trim); bowR.position.set( 0.12, 1.90, 0.33);
+    bowC.material.map = bowL.material.map = bowR.material.map = camoTex;
+    bowC.material.needsUpdate = bowL.material.needsUpdate = bowR.material.needsUpdate = true;
+
+    // A few raised mosaic pixels so the glitch silhouette reads in 3D
+    const fleckA = pixel(0.08, 0.08, 0.08, 0xff2d9a); fleckA.position.set(-0.42, 1.62, 0.32);
+    const fleckB = pixel(0.07, 0.07, 0.07, 0xff7a1a); fleckB.position.set( 0.38, 1.28, 0.32);
+    const fleckC = pixel(0.06, 0.06, 0.06, 0x3dffb0); fleckC.position.set( 0.22, 1.78, 0.32);
+    const fleckD = pixel(0.07, 0.07, 0.07, 0x111111); fleckD.position.set(-0.18, 1.18, 0.32);
+
+    // Arms — mosaic sleeves. Right hand is royal blue with a black outline,
+    // gripping the spray can.
+    const armL = suitLimb(0.28, 0.64, 0.28, P.gi), armR = suitLimb(0.28, 0.64, 0.28, P.gi);
+    armL.position.set(-0.68, 1.72, 0); armR.position.set(0.68, 1.72, 0);
+    const handL = suit(0.26, 0.22, 0.28, P.gi); handL.position.y = -0.80;
+    const handOutline = box(0.32, 0.28, 0.34, 0x050508); handOutline.position.y = -0.80;
+    const handR = box(0.28, 0.24, 0.30, 0x0000aa); handR.position.y = -0.80;
+    handR.material.roughness = 0.7;
+    const fingerA = box(0.06, 0.14, 0.07, 0x0000aa); fingerA.position.set(-0.08, -0.94, 0.10);
+    const fingerB = box(0.06, 0.16, 0.07, 0x0000aa); fingerB.position.set(0.00, -0.96, 0.12);
+    const fingerC = box(0.06, 0.14, 0.07, 0x0000aa); fingerC.position.set(0.08, -0.94, 0.10);
+    armL.add(handL); armR.add(handOutline, handR, fingerA, fingerB, fingerC);
+
+    // Spray can — black body, acid-green crackle, small red accent at the base
+    const sprayTex = makeCanvasTex(32, paintSprayCan);
+    const can = new THREE.Group();
+    const tank = box(0.16, 0.42, 0.16, 0x0a0a0c); tank.position.set(0.04, -1.08, 0.18);
+    tank.material.map = sprayTex;
+    tank.material.emissive = new THREE.Color(0x1a4a10);
+    tank.material.emissiveIntensity = 0.22;
+    tank.material.needsUpdate = true;
+    const nozzle = box(0.08, 0.08, 0.08, 0x1a1c20); nozzle.position.set(0.04, -0.84, 0.18);
+    const capBtn = box(0.05, 0.05, 0.05, 0x39ff14); capBtn.position.set(0.04, -0.78, 0.18);
+    can.add(tank, nozzle, capBtn);
+    can.rotation.x = -0.35;
+    armR.add(can);
+
+    // Head — mosaic fur, stark white ape face, heavy white brow/eye-mask
+    const headGroup = new THREE.Group(); headGroup.position.set(0, 2.18, 0.06);
+    const head = suit(0.66, 0.56, 0.58, P.hair);
+    const mask = white(0.52, 0.22, 0.05); mask.position.set(0, 0.06, 0.30);
+    const muzzle = white(0.40, 0.22, 0.16); muzzle.position.set(0, -0.16, 0.34);
+    const brow = white(0.56, 0.10, 0.08); brow.position.set(0, 0.16, 0.32);
+    const browDropL = white(0.16, 0.05, 0.06); browDropL.position.set(-0.16, 0.12, 0.33); browDropL.rotation.z =  0.25;
+    const browDropR = white(0.16, 0.05, 0.06); browDropR.position.set( 0.16, 0.12, 0.33); browDropR.rotation.z = -0.25;
+    const nose = white(0.16, 0.10, 0.08); nose.position.set(0, -0.08, 0.42);
+    const mouth = white(0.22, 0.04, 0.03); mouth.position.set(0.02, -0.22, 0.43); mouth.rotation.z = -0.18;
+    const smirk = white(0.06, 0.05, 0.03); smirk.position.set(0.12, -0.19, 0.435);
+    const glitchM = pixel(0.04, 0.03, 0.02, 0xff2d9a); glitchM.position.set(-0.08, -0.22, 0.445);
+    const glitchG = pixel(0.03, 0.03, 0.02, 0x3dffb0); glitchG.position.set(0.08, -0.24, 0.445);
+    const earL = white(0.10, 0.20, 0.16); earL.position.set(-0.38, 0.02, -0.02);
+    const earR = suit(0.10, 0.20, 0.16, P.hair); earR.position.set( 0.38, 0.02, -0.02);
+    const earInL = white(0.03, 0.12, 0.08); earInL.position.set(-0.43, 0.02, -0.02);
+    const earInR = suit(0.03, 0.12, 0.08, P.hair); earInR.position.set( 0.43, 0.02, -0.02);
+    const crownFleckA = pixel(0.08, 0.08, 0.08, 0xff2d9a); crownFleckA.position.set(-0.18, 0.32, 0.08);
+    const crownFleckB = pixel(0.07, 0.07, 0.07, 0xff7a1a); crownFleckB.position.set( 0.16, 0.34, -0.04);
+    const crownFleckC = pixel(0.06, 0.06, 0.06, 0x3dffb0); crownFleckC.position.set( 0.02, 0.36, 0.12);
+
+    // Dark crimson rectangular sunglasses with a thin bridge
+    const lensTex = makeCanvasTex(16, paintLens);
+    const lensMat = new THREE.MeshStandardMaterial({
+      color: 0x6a1018, map: lensTex, roughness: 0.35, metalness: 0.25,
+      emissive: 0x3a080c, emissiveIntensity: 0.18
+    });
+    const shadeL = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.10, 0.04), lensMat);
+    shadeL.position.set(-0.13, 0.05, 0.345);
+    const shadeR = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.10, 0.04), lensMat);
+    shadeR.position.set( 0.13, 0.05, 0.345);
+    const bridge = box(0.08, 0.025, 0.03, 0x4a0c10); bridge.position.set(0, 0.06, 0.345);
+    const rimL = box(0.22, 0.12, 0.02, 0x2a080c); rimL.position.set(-0.13, 0.05, 0.328);
+    const rimR = box(0.22, 0.12, 0.02, 0x2a080c); rimR.position.set( 0.13, 0.05, 0.328);
+
+    headGroup.add(head, mask, muzzle, brow, browDropL, browDropR, nose, mouth, smirk,
+                  glitchM, glitchG, earL, earR, earInL, earInR,
+                  crownFleckA, crownFleckB, crownFleckC,
+                  rimL, rimR, shadeL, shadeR, bridge);
+
+    return {
+      legL, legR, armL, armR,
+      nodes: [
+        legL, legR, torso, skirt, padL, padR, bowC, bowL, bowR,
+        fleckA, fleckB, fleckC, fleckD, armL, armR, headGroup
+      ],
+      parts: {
+        skin: [mask.material, muzzle.material, brow.material, browDropL.material, browDropR.material,
+               nose.material, mouth.material, smirk.material, earL.material, earInL.material],
+        gi: [],
+        trim: [],
+        pants: [],
+        hair: []
+      }
+    };
+  }
+  const BODY_BUILDERS = { 1: buildMartialBody, 2: buildKnightBody, 3: buildDegentxBody, 4: buildDegentyBody };
   // Swap a fighter's body in place: dispose the old subtree (weapons included —
   // they hang off the old armR), attach the new one, and re-point every animated
   // reference. The fighter's group, position, bar, and combat state are untouched.
@@ -4842,7 +5044,8 @@ export function createArenaGame(options) {
   // -- Public API -----------------------------------------------------------
   return {
     // Swap the local player's body style ("1" martial artist, "2" knight,
-    // "3" degentx) and part colors. Passing null reverts to the theme default.
+    // "3" degentx, "4" degenty) and part colors. Passing null reverts to the
+    // theme default.
     setPlayerAppearance(appearance) {
       playerAppearance = appearance
         ? { style: skinKey(appearance.style) || "1", colors: { ...appearance.colors } }
