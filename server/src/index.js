@@ -1,5 +1,6 @@
 import { MatchRoom } from "./MatchRoom.js";
 import { assertMaxPlayers, roomsAtCapacity, ROOMS_PER_MODE } from "../../shared/sim/rooms.js";
+import { sanitizeSkin } from "../../shared/sim/engine.js";
 
 export { MatchRoom };
 
@@ -89,6 +90,27 @@ async function countOpenRooms(env, maxPlayers) {
   return Array.isArray(rows) ? rows.length : 0;
 }
 
+// match_players.user_id references auth.users, not profiles, so a PostgREST
+// embed from the seat row cannot join skin_id. Look profiles up by user_id
+// with the service role (clients cannot read other players' skins under RLS).
+async function attachProfileSkins(env, seats) {
+  const rows = Array.isArray(seats) ? seats : [];
+  const ids = [...new Set(rows.map((s) => s?.user_id).filter(Boolean))];
+  if (!ids.length) return rows.map((s) => ({ ...s, skin: 1 }));
+  const profiles = await supabaseGet(
+    env,
+    `/rest/v1/profiles?user_id=in.(${ids.join(",")})&select=user_id,skin_id`
+  );
+  const byUser = new Map();
+  for (const p of Array.isArray(profiles) ? profiles : []) {
+    if (p?.user_id) byUser.set(p.user_id, p.skin_id);
+  }
+  return rows.map((s) => ({
+    ...s,
+    skin: sanitizeSkin(byUser.has(s.user_id) ? byUser.get(s.user_id) : 1),
+  }));
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -131,6 +153,7 @@ export default {
           env,
           `/rest/v1/match_players?match_id=eq.${matchId}&select=user_id,seat,display_name`
         );
+        seats = await attachProfileSkins(env, seats);
       } catch (err) {
         return json({ ok: false, error: "match lookup failed" }, 502);
       }
@@ -169,6 +192,7 @@ export default {
       headers.set("X-User-Id", user.id);
       headers.set("X-Seat", String(seat.seat));
       headers.set("X-Display-Name", seat.display_name || "Fighter");
+      headers.set("X-Skin", String(sanitizeSkin(seat.skin)));
       headers.set("X-Max-Players", String(maxPlayers));
       headers.set("X-Duration-Sec", String(match.duration_seconds || (maxPlayers === 5 ? 420 : 300)));
       headers.set("X-Match-Status", match.status);

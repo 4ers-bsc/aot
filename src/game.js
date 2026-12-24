@@ -5153,16 +5153,20 @@ export function createArenaGame(options) {
       foeMode = "net";
       aiEnemy.connected = false;
     },
-    addOpponent({ userId, displayName, seat, matchId }) {
+    addOpponent({ userId, displayName, seat, matchId, skin }) {
       if (!userId || opponents.has(userId)) {
         const ex = opponents.get(userId);
         if (ex && displayName) ex.name = displayName;
         return;
       }
+      const initialSkin = skinKey(skin);
       const f = makeFighter({
-        userId, name: displayName || "Rival", palette: theme.enemy,
+        userId, name: displayName || "Rival",
+        palette: initialSkin ? APPEARANCE_PRESETS[initialSkin] : theme.enemy,
+        style: initialSkin || "1",
         pos: new THREE.Vector3(0, 0, 0), hp: 100, weapon: WEAPONS.sword, speed: 6.5, barColor: theme.enemyBar
       });
+      if (initialSkin) f.netSkin = initialSkin;
       f.networked = true;
       f.connected = true;
       // Deterministic spawn: same seed → same position on every client.
@@ -5419,6 +5423,15 @@ export function createArenaGame(options) {
           f.hp = Math.max(0, row.hp);
           if (typeof row.facing === "number") f.facing = row.facing;
           if (row.weapon && WEAPONS[row.weapon]) { f.weapon = WEAPONS[row.weapon]; updateWeaponVis(f); }
+          if (row.name) f.name = row.name;
+          // Same skin apply path as receivePlayerState: once netSkin is set,
+          // applyTheme keeps the opponent on their saved preset instead of red.
+          const skin = skinKey(row.skin);
+          if (skin && f.netSkin !== skin) {
+            f.netSkin = skin;
+            if (f.bodyStyle !== skin) applyBody(f, skin, APPEARANCE_PRESETS[skin]);
+            else recolorFighter(f, APPEARANCE_PRESETS[skin]);
+          }
           if (row.dead && !f.dead) killFighter(f);
         }
       }

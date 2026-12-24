@@ -1,4 +1,4 @@
-import { MatchSimulation } from "../../shared/sim/engine.js";
+import { MatchSimulation, isValidSkin } from "../../shared/sim/engine.js";
 import { TICK_MS, TICK_DT, DISCONNECT_GRACE_SEC } from "../../shared/sim/constants.js";
 import { assertMaxPlayers } from "../../shared/sim/rooms.js";
 
@@ -93,6 +93,7 @@ export class MatchRoom {
     const userId = request.headers.get("X-User-Id");
     const seat = Number(request.headers.get("X-Seat") || 1);
     const name = request.headers.get("X-Display-Name") || "Fighter";
+    const connectSkin = request.headers.get("X-Skin");
     const maxPlayers = assertMaxPlayers(request.headers.get("X-Max-Players") || 2);
     const durationSec = Number(request.headers.get("X-Duration-Sec") || 300);
     const startedAtMs = parseStartedAt(request.headers.get("X-Started-At"));
@@ -112,13 +113,22 @@ export class MatchRoom {
         maxPlayers,
       });
       for (const row of this.roster) {
-        this.sim.addPlayer({ id: row.user_id, seat: row.seat, name: row.display_name });
+        this.sim.addPlayer({
+          id: row.user_id, seat: row.seat, name: row.display_name, skin: row.skin,
+        });
         // Seated players who have not connected yet are "awaiting connection",
         // not alive-and-connected.
         if (row.user_id !== userId) this.sim.markAwaitingConnection(row.user_id);
       }
-    } else if (this.startedAtMs == null && startedAtMs != null) {
-      this.startedAtMs = startedAtMs;
+    } else {
+      if (this.startedAtMs == null && startedAtMs != null) {
+        this.startedAtMs = startedAtMs;
+      }
+      // Rooms restored from storage (or seated before skins were wired) may
+      // still be missing a valid skin. Fill from the latest roster lookup.
+      for (const row of this.roster) {
+        if (this.sim.players.has(row.user_id)) this.sim.setSkin(row.user_id, row.skin);
+      }
     }
 
     const pair = new WebSocketPair();
@@ -134,10 +144,15 @@ export class MatchRoom {
     this._syncClock();
 
     const rejoined = this.sim.reconnect(userId);
+    const rosterSkin = this.roster.find((row) => row.user_id === userId)?.skin;
+    const skin = isValidSkin(connectSkin) ? connectSkin : rosterSkin;
     if (!this.sim.players.has(userId)) {
-      this.sim.addPlayer({ id: userId, seat, name });
-    } else if (!rejoined && this.sim.players.get(userId)?.dead) {
-      // Grace expired — stay eliminated; still allow spectating snapshots.
+      this.sim.addPlayer({ id: userId, seat, name, skin });
+    } else {
+      this.sim.setSkin(userId, skin);
+      if (!rejoined && this.sim.players.get(userId)?.dead) {
+        // Grace expired — stay eliminated; still allow spectating snapshots.
+      }
     }
 
     this.sessions.set(userId, { ws: server, lastInputAt: 0 });
