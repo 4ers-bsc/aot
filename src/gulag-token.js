@@ -23,9 +23,3 @@ export const DEXSCREENER_URL =
   (gulagMintConfigured()
     ? `https://dexscreener.com/solana/${GULAG_TOKEN}`
     : "https://dexscreener.com");
-
-// Dark embed of the same mint. trades/info off keeps the compact card readable.
-export function gulagChartEmbedUrl(mint = GULAG_TOKEN) {
-  if (!gulagMintConfigured(mint)) return "";
-  return `https://dexscreener.com/solana/${encodeURIComponent(mint)}?embed=1&theme=dark&trades=0&info=0`;
-}

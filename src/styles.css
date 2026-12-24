@@ -6605,20 +6605,15 @@ body.in-game .arena-mount {
   .game-over-card { max-height: calc(100dvh - 16px); }
 }
 
-/* ===== $GULAG live chart (right-edge widget) ===== */
+/* ===== $GULAG live stats (right-edge widget) ===== */
 .gulag-chart {
-  --gulag-chart-rest-w: 260px;
-  --gulag-chart-rest-h: 168px;
-  --gulag-chart-zoom-w: 600px;
-  --gulag-chart-zoom-h: 408px;
   position: fixed;
   top: 50%;
   right: calc(12px + env(safe-area-inset-right, 0px));
   z-index: 8;
   display: flex;
   flex-direction: column;
-  width: min(var(--gulag-chart-rest-w), calc(100vw - 24px - env(safe-area-inset-right, 0px)));
-  height: min(var(--gulag-chart-rest-h), calc(100dvh - 96px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)));
+  width: min(168px, calc(100vw - 24px - env(safe-area-inset-right, 0px)));
   overflow: hidden;
   border: 1px solid rgba(173, 141, 143, 0.42);
   border-radius: 8px;
@@ -6629,11 +6624,9 @@ body.in-game .arena-mount {
   transform: translateY(-50%);
   transform-origin: right center;
   transition:
-    width 0.28s ease,
-    height 0.28s ease,
-    box-shadow 0.28s ease,
-    border-color 0.28s ease,
-    opacity 0.2s ease;
+    transform 0.2s ease,
+    box-shadow 0.2s ease,
+    border-color 0.2s ease;
   outline: none;
 }
 
@@ -6642,14 +6635,11 @@ body.in-game .arena-mount {
 }
 
 .gulag-chart:hover,
-.gulag-chart:focus-within,
-.gulag-chart.is-hot,
-.gulag-chart.is-expanded {
+.gulag-chart:focus-within {
   z-index: 18;
-  width: min(var(--gulag-chart-zoom-w), calc(100vw - 24px - env(safe-area-inset-right, 0px)));
-  height: min(var(--gulag-chart-zoom-h), calc(100dvh - 88px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)));
   border-color: rgba(225, 52, 63, 0.55);
-  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(225, 52, 63, 0.18);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(225, 52, 63, 0.16);
+  transform: translateY(-50%) scale(1.04);
 }
 
 .gulag-chart-bar {
@@ -6665,20 +6655,13 @@ body.in-game .arena-mount {
 
 .gulag-chart-title {
   font-family: var(--font-head);
-  font-size: 0.58rem;
+  font-size: 0.62rem;
   font-weight: 600;
   letter-spacing: 0.16em;
-  color: rgba(235, 144, 150, 0.88);
+  color: rgba(235, 144, 150, 0.92);
   white-space: nowrap;
 }
 
-.gulag-chart-bar-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.gulag-chart-toggle,
 .gulag-chart-open {
   display: inline-flex;
   align-items: center;
@@ -6691,63 +6674,47 @@ body.in-game .arena-mount {
   background: rgba(8, 4, 5, 0.55);
   color: rgba(235, 180, 184, 0.82);
   text-decoration: none;
-  cursor: pointer;
 }
 
-.gulag-chart-toggle { display: none; }
-
-.gulag-chart-toggle:hover,
 .gulag-chart-open:hover,
-.gulag-chart-toggle:focus-visible,
 .gulag-chart-open:focus-visible {
   color: #fff4f4;
   border-color: rgba(225, 52, 63, 0.7);
   outline: none;
 }
 
-.gulag-chart-toggle-collapse { display: none; }
-.gulag-chart.is-expanded .gulag-chart-toggle-expand { display: none; }
-.gulag-chart.is-expanded .gulag-chart-toggle-collapse { display: inline; }
-
-.gulag-chart-frame-wrap {
-  position: relative;
-  flex: 1 1 auto;
-  min-height: 0;
-  background: #0b0e11;
+.gulag-chart-metrics {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 10px 11px;
 }
 
-.gulag-chart-frame {
-  display: block;
-  width: 100%;
-  height: 100%;
-  border: 0;
-  background: #0b0e11;
+.gulag-chart-metric {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
 }
 
-.gulag-chart-fallback {
-  display: none;
-  position: absolute;
-  inset: 0;
-  align-items: center;
-  justify-content: center;
-  padding: 12px;
-  text-align: center;
-  background: rgba(8, 4, 5, 0.88);
-}
-
-.gulag-chart-fallback.is-visible { display: flex; }
-
-.gulag-chart-fallback a {
+.gulag-chart-metric-label {
   font-family: var(--font-head);
-  font-size: 0.62rem;
-  letter-spacing: 0.12em;
-  color: var(--gold-hi);
-  text-decoration: none;
+  font-size: 0.52rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: rgba(194, 170, 172, 0.72);
 }
 
-.gulag-chart-fallback a:hover { color: #fff4f4; }
+.gulag-chart-metric-value {
+  font-family: var(--font-head);
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: #f7efef;
+  white-space: nowrap;
+}
 
-/* Splash, intro, match, admin, and maintenance must never show the chart. */
+/* Splash, intro, match, admin, and maintenance must never show the widget. */
 body.in-game .gulag-chart,
 body.home-intro-active .gulag-chart,
 html.home-intro-active .gulag-chart,
@@ -6757,60 +6724,35 @@ body:has(#appLoading) .gulag-chart {
   display: none !important;
 }
 
-@media (hover: hover) and (pointer: fine) {
-  .gulag-chart-toggle { display: none; }
-}
-
 @media (hover: none), (pointer: coarse), (max-width: 720px) {
   .gulag-chart {
     /* Sit under the nav on the right so the compact card never covers
        CONNECT WALLET / PLAY or the home action row. */
     top: calc(76px + env(safe-area-inset-top, 0px));
-    bottom: auto;
     right: calc(10px + env(safe-area-inset-right, 0px));
-    width: min(240px, calc(100vw - 20px - env(safe-area-inset-right, 0px)));
-    height: 150px;
+    width: min(156px, calc(100vw - 20px - env(safe-area-inset-right, 0px)));
     transform: none;
   }
 
-  /* Hover is sticky on touch; expand only after an explicit tap. */
   .gulag-chart:hover,
-  .gulag-chart:focus-within,
-  .gulag-chart.is-hot {
-    width: min(240px, calc(100vw - 20px - env(safe-area-inset-right, 0px)));
-    height: 150px;
-    z-index: 8;
-  }
-
-  .gulag-chart.is-expanded,
-  .gulag-chart.is-expanded:hover,
-  .gulag-chart.is-expanded:focus-within {
-    z-index: 18;
-    width: min(560px, calc(100vw - 20px - env(safe-area-inset-right, 0px)));
-    height: min(380px, calc(100dvh - 96px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)));
-  }
-
-  .gulag-chart-toggle { display: inline-flex; }
-
-  .gulag-chart:not(.is-expanded) .gulag-chart-frame {
-    pointer-events: none;
-  }
-}
-
-@media (max-width: 720px) and (max-height: 640px) {
-  .gulag-chart {
-    width: min(200px, calc(100vw - 20px));
-    height: 128px;
-  }
-
-  .gulag-chart:hover,
-  .gulag-chart:focus-within,
-  .gulag-chart.is-hot {
-    width: min(200px, calc(100vw - 20px));
-    height: 128px;
+  .gulag-chart:focus-within {
+    transform: none;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .gulag-chart { transition: none; }
+  .gulag-chart,
+  .gulag-chart:hover,
+  .gulag-chart:focus-within {
+    transition: none;
+    transform: translateY(-50%);
+  }
+
+  @media (hover: none), (pointer: coarse), (max-width: 720px) {
+    .gulag-chart,
+    .gulag-chart:hover,
+    .gulag-chart:focus-within {
+      transform: none;
+    }
+  }
 }

@@ -1,12 +1,12 @@
-// Compact $GULAG live chart, pinned to the right edge. Resting size is small;
-// hover / focus (or a tap on touch screens) expands it so the DexScreener
-// embed is readable. Hidden during splash, intro, matches, admin, and
+// Compact $GULAG stats widget, pinned to the right edge. Shows live market
+// cap, price, and holders. Hidden during splash, intro, matches, admin, and
 // maintenance so it never covers gameplay or those overlays.
 
-import { DEXSCREENER_URL, gulagChartEmbedUrl, gulagMintConfigured } from "./gulag-token.js";
+import { DEXSCREENER_URL, GULAG_TOKEN, gulagMintConfigured } from "./gulag-token.js";
 
 const ROOT_ID = "gulagChart";
-const COLLAPSE_DELAY_MS = 140;
+const POLL_MS = 45_000;
+const FETCH_MS = 8_000;
 
 function isAdminHash() {
   const hash = String(location.hash || "").toLowerCase();
@@ -18,7 +18,7 @@ function splashBlocking() {
   return Boolean(splash && splash.isConnected);
 }
 
-function shouldHideChart() {
+function shouldHideWidget() {
   const body = document.body;
   if (!body) return true;
   if (body.classList.contains("in-game")) return true;
@@ -31,20 +31,11 @@ function shouldHideChart() {
   return false;
 }
 
-function coarsePointer() {
-  try {
-    return window.matchMedia("(hover: none), (pointer: coarse)").matches
-      || window.matchMedia("(max-width: 720px)").matches;
-  } catch (_) {
-    return false;
-  }
-}
-
-function syncVisibility(root) {
-  const hide = shouldHideChart();
-  root.classList.toggle("is-hidden", hide);
-  root.setAttribute("aria-hidden", hide ? "true" : "false");
-  if (hide) root.classList.remove("is-hot", "is-expanded");
+function widgetVisible(root) {
+  return Boolean(root)
+    && !root.classList.contains("is-hidden")
+    && document.visibilityState === "visible"
+    && !shouldHideWidget();
 }
 
 function openLink(href, className, label) {
@@ -57,40 +48,147 @@ function openLink(href, className, label) {
   return a;
 }
 
+function finiteNumber(value) {
+  const n = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+function formatMarketCap(value) {
+  const n = finiteNumber(value);
+  if (n == null || n < 0) return "—";
+  const trim = (v, digits) => {
+    const s = v.toFixed(digits).replace(/\.0+$/, "").replace(/(\.\d*?)0+$/, "$1");
+    return s;
+  };
+  if (n >= 1e9) return `$${trim(n / 1e9, 2)}B`;
+  if (n >= 1e6) return `$${trim(n / 1e6, 2)}M`;
+  if (n >= 1e3) return `$${trim(n / 1e3, n >= 1e4 ? 1 : 2)}K`;
+  return `$${Math.round(n).toLocaleString("en-US")}`;
+}
+
+function formatPrice(value) {
+  const n = finiteNumber(value);
+  if (n == null || n <= 0) return "—";
+  if (n >= 1) {
+    return `$${n.toLocaleString("en-US", { maximumFractionDigits: 4 })}`;
+  }
+  const digits = n >= 0.01 ? 4 : n >= 0.0001 ? 6 : 8;
+  const raw = n.toFixed(digits).replace(/(\.\d*?[1-9])0+$/, "$1").replace(/\.0+$/, "");
+  return `$${raw}`;
+}
+
+function formatHolders(value) {
+  const n = finiteNumber(value);
+  if (n == null || n < 0) return "—";
+  return Math.round(n).toLocaleString("en-US");
+}
+
+async function getJson(url) {
+  const ctrl = new AbortController();
+  const timer = window.setTimeout(() => ctrl.abort(), FETCH_MS);
+  try {
+    const res = await fetch(url, {
+      method: "GET",
+      headers: { Accept: "application/json" },
+      signal: ctrl.signal,
+    });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch (_) {
+    return null;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+function pickDexScreenerPair(payload, mint) {
+  const pairs = Array.isArray(payload?.pairs) ? payload.pairs : [];
+  const sol = pairs.filter((pair) => {
+    if (String(pair?.chainId || "").toLowerCase() !== "solana") return false;
+    const base = String(pair?.baseToken?.address || "");
+    return !base || base === mint;
+  });
+  sol.sort((a, b) => (finiteNumber(b?.liquidity?.usd) || 0) - (finiteNumber(a?.liquidity?.usd) || 0));
+  return sol[0] || null;
+}
+
+function pickJupiterToken(payload, mint) {
+  const rows = Array.isArray(payload) ? payload : [];
+  return rows.find((row) => String(row?.id || "") === mint) || rows[0] || null;
+}
+
+function pickGeckoPool(payload) {
+  const pools = Array.isArray(payload?.data) ? payload.data : [];
+  pools.sort((a, b) => (finiteNumber(b?.attributes?.reserve_in_usd) || 0) - (finiteNumber(a?.attributes?.reserve_in_usd) || 0));
+  return pools[0]?.attributes || null;
+}
+
+async function fetchLiveStats(mint) {
+  const encoded = encodeURIComponent(mint);
+  const [dex, jup, geckoPools, rug] = await Promise.all([
+    getJson(`https://api.dexscreener.com/latest/dex/tokens/${encoded}`),
+    getJson(`https://lite-api.jup.ag/tokens/v2/search?query=${encoded}`),
+    getJson(`https://api.geckoterminal.com/api/v2/networks/solana/tokens/${encoded}/pools`),
+    getJson(`https://api.rugcheck.xyz/v1/tokens/${encoded}/report`),
+  ]);
+
+  const pair = pickDexScreenerPair(dex, mint);
+  const jupToken = pickJupiterToken(jup, mint);
+  const gecko = pickGeckoPool(geckoPools);
+
+  const marketCap =
+    finiteNumber(pair?.marketCap)
+    ?? finiteNumber(pair?.fdv)
+    ?? finiteNumber(jupToken?.mcap)
+    ?? finiteNumber(jupToken?.fdv)
+    ?? finiteNumber(gecko?.market_cap_usd)
+    ?? finiteNumber(gecko?.fdv_usd);
+
+  const price =
+    finiteNumber(pair?.priceUsd)
+    ?? finiteNumber(jupToken?.usdPrice)
+    ?? finiteNumber(gecko?.base_token_price_usd)
+    ?? finiteNumber(rug?.price);
+
+  const holders =
+    finiteNumber(jupToken?.holderCount)
+    ?? finiteNumber(rug?.totalHolders);
+
+  return { marketCap, price, holders };
+}
+
+function metricRow(label) {
+  const row = document.createElement("div");
+  row.className = "gulag-chart-metric";
+  const name = document.createElement("span");
+  name.className = "gulag-chart-metric-label";
+  name.textContent = label;
+  const value = document.createElement("span");
+  value.className = "gulag-chart-metric-value";
+  value.textContent = "—";
+  row.append(name, value);
+  return { row, value };
+}
+
 export function initGulagChart() {
   if (document.getElementById(ROOT_ID)) return;
 
-  const embedUrl = gulagChartEmbedUrl();
+  const mintReady = gulagMintConfigured();
   const pageUrl = DEXSCREENER_URL;
-  const mintReady = gulagMintConfigured() && Boolean(embedUrl);
 
   const root = document.createElement("aside");
   root.id = ROOT_ID;
   root.className = "gulag-chart is-hidden";
-  root.setAttribute("aria-label", "$GULAG live chart");
-  root.tabIndex = 0;
+  root.setAttribute("aria-label", "$GULAG market stats");
 
   const bar = document.createElement("div");
   bar.className = "gulag-chart-bar";
 
   const title = document.createElement("span");
   title.className = "gulag-chart-title";
-  title.textContent = "$GULAG CHART";
+  title.textContent = "$GULAG";
 
-  const actions = document.createElement("span");
-  actions.className = "gulag-chart-bar-actions";
-
-  const toggleBtn = document.createElement("button");
-  toggleBtn.className = "gulag-chart-toggle";
-  toggleBtn.type = "button";
-  toggleBtn.setAttribute("aria-expanded", "false");
-  toggleBtn.setAttribute("aria-controls", "gulagChartFrame");
-  toggleBtn.title = "Expand chart";
-  toggleBtn.innerHTML =
-    '<span class="gulag-chart-toggle-expand" aria-hidden="true">+</span>' +
-    '<span class="gulag-chart-toggle-collapse" aria-hidden="true">–</span>';
-
-  const openBtn = openLink(pageUrl, "gulag-chart-open", "Open $GULAG chart on DexScreener");
+  const openBtn = openLink(pageUrl, "gulag-chart-open", "Open $GULAG on DexScreener");
   openBtn.title = "Open on DexScreener";
   openBtn.innerHTML =
     '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">' +
@@ -99,120 +197,71 @@ export function initGulagChart() {
     '<path d="M13.5 2.5 7.5 8.5"/>' +
     "</svg>";
 
-  actions.append(toggleBtn, openBtn);
-  bar.append(title, actions);
+  bar.append(title, openBtn);
 
-  const frameWrap = document.createElement("div");
-  frameWrap.className = "gulag-chart-frame-wrap";
-  frameWrap.id = "gulagChartFrame";
+  const metrics = document.createElement("div");
+  metrics.className = "gulag-chart-metrics";
+  const mc = metricRow("MC");
+  const price = metricRow("Price");
+  const holders = metricRow("Holders");
+  metrics.append(mc.row, price.row, holders.row);
 
-  let iframe = null;
-  if (mintReady) {
-    iframe = document.createElement("iframe");
-    iframe.className = "gulag-chart-frame";
-    iframe.title = "$GULAG live chart";
-    iframe.src = embedUrl;
-    iframe.loading = "lazy";
-    iframe.referrerPolicy = "no-referrer-when-downgrade";
-    frameWrap.appendChild(iframe);
-  }
-
-  const fallback = document.createElement("div");
-  fallback.className = "gulag-chart-fallback" + (mintReady ? "" : " is-visible");
-  const fallbackLink = openLink(pageUrl, "", "");
-  fallbackLink.textContent = "Open $GULAG on DexScreener";
-  fallback.appendChild(fallbackLink);
-  frameWrap.appendChild(fallback);
-
-  root.append(bar, frameWrap);
+  root.append(bar, metrics);
   document.body.appendChild(root);
 
-  let collapseTimer = 0;
-  let iframeLoaded = false;
+  let pollTimer = 0;
+  let inflight = false;
+  let lastOk = { marketCap: null, price: null, holders: null };
 
-  const setExpanded = (on) => {
-    root.classList.toggle("is-expanded", on);
-    toggleBtn.setAttribute("aria-expanded", on ? "true" : "false");
+  const render = (stats) => {
+    mc.value.textContent = formatMarketCap(stats.marketCap);
+    price.value.textContent = formatPrice(stats.price);
+    holders.value.textContent = formatHolders(stats.holders);
   };
 
-  const clearCollapse = () => {
-    if (!collapseTimer) return;
-    clearTimeout(collapseTimer);
-    collapseTimer = 0;
+  const refreshStats = async () => {
+    if (!mintReady || inflight || !widgetVisible(root)) return;
+    inflight = true;
+    try {
+      const next = await fetchLiveStats(GULAG_TOKEN);
+      lastOk = {
+        marketCap: next.marketCap ?? lastOk.marketCap,
+        price: next.price ?? lastOk.price,
+        holders: next.holders ?? lastOk.holders,
+      };
+      render(lastOk);
+    } finally {
+      inflight = false;
+    }
   };
 
-  const scheduleCollapse = () => {
-    clearCollapse();
-    collapseTimer = window.setTimeout(() => {
-      collapseTimer = 0;
-      if (root.matches(":hover") || root.matches(":focus-within")) return;
-      root.classList.remove("is-hot");
-      if (!coarsePointer()) setExpanded(false);
-    }, COLLAPSE_DELAY_MS);
+  const stopPoll = () => {
+    if (!pollTimer) return;
+    window.clearInterval(pollTimer);
+    pollTimer = 0;
   };
 
-  if (iframe) {
-    iframe.addEventListener("load", () => {
-      iframeLoaded = true;
-      fallback.classList.remove("is-visible");
-    });
-    // Cross-origin frames still fire load; if the embed stays blank the
-    // fallback link remains available under the frame.
-    window.setTimeout(() => {
-      if (!iframeLoaded) fallback.classList.add("is-visible");
-    }, 8000);
-  }
-
-  root.addEventListener("pointerenter", () => {
-    if (root.classList.contains("is-hidden") || coarsePointer()) return;
-    clearCollapse();
-    root.classList.add("is-hot");
-    setExpanded(true);
-  });
-  root.addEventListener("pointerleave", () => {
-    if (coarsePointer()) return;
-    scheduleCollapse();
-  });
-  root.addEventListener("focusin", () => {
-    if (root.classList.contains("is-hidden") || coarsePointer()) return;
-    clearCollapse();
-    root.classList.add("is-hot");
-    setExpanded(true);
-  });
-  root.addEventListener("focusout", (event) => {
-    if (coarsePointer()) return;
-    if (root.contains(event.relatedTarget)) return;
-    scheduleCollapse();
-  });
-
-  const toggleFromTap = (event) => {
-    if (!coarsePointer()) return;
-    if (event.target.closest(".gulag-chart-open, .gulag-chart-fallback a")) return;
-    event.preventDefault();
-    setExpanded(!root.classList.contains("is-expanded"));
+  const startPoll = () => {
+    if (pollTimer || !widgetVisible(root)) return;
+    refreshStats();
+    pollTimer = window.setInterval(refreshStats, POLL_MS);
   };
 
-  bar.addEventListener("click", toggleFromTap);
-  toggleBtn.addEventListener("click", (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    setExpanded(!root.classList.contains("is-expanded"));
-  });
+  const sync = () => {
+    const hide = shouldHideWidget();
+    root.classList.toggle("is-hidden", hide);
+    root.setAttribute("aria-hidden", hide ? "true" : "false");
+    if (widgetVisible(root)) startPoll();
+    else stopPoll();
+  };
 
-  document.addEventListener("pointerdown", (event) => {
-    if (!coarsePointer()) return;
-    if (!root.classList.contains("is-expanded")) return;
-    if (root.contains(event.target)) return;
-    setExpanded(false);
-  });
-
-  const refresh = () => syncVisibility(root);
-  const classWatch = new MutationObserver(refresh);
+  const classWatch = new MutationObserver(sync);
   classWatch.observe(document.body, { attributes: true, attributeFilter: ["class"] });
   classWatch.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
-  const splashWatch = new MutationObserver(refresh);
+  const splashWatch = new MutationObserver(sync);
   splashWatch.observe(document.body, { childList: true });
-  window.addEventListener("hashchange", refresh);
+  window.addEventListener("hashchange", sync);
+  document.addEventListener("visibilitychange", sync);
 
-  refresh();
+  sync();
 }
