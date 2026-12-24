@@ -990,7 +990,7 @@ export function createArenaGame(options) {
     //    top (they replace the old flat Solana wall banner). Each flag is a
     //    static, gently folded cloth rectangle flying along its wall from a
     //    shared pole/cloth geometry; no per-frame animation, no shadows.
-    //    Cost: 4 flags = 8 draw calls (merged pole+finial, cloth), 2 canvas textures.
+    //    Cost: 2 flags = 4 draw calls (merged pole+finial, cloth), 2 canvas textures.
     const FLAG_W = 7.2, FLAG_H = 4.6, FLAG_POLE_H = 13.6;
     // Pole + gold finial merged into ONE geometry with material groups, so each
     // flagpole is a single draw call.
@@ -1114,18 +1114,16 @@ export function createArenaGame(options) {
       [pole, cloth].forEach((m) => { m.castShadow = false; m.receiveShadow = false; });
       const TILT = 0.35;
       if (wall === "north") { grp.position.set(along, WALL_LOW, -WMID); grp.rotation.y = TILT; }
-      else if (wall === "south") { grp.position.set(along, WALL_LOW, WMID); grp.rotation.y = -TILT; }
-      else if (wall === "west") { grp.position.set(-WMID, WALL_LOW, along); grp.rotation.y = Math.PI / 2 - TILT; }
-      else { grp.position.set(WMID, WALL_LOW, along); grp.rotation.y = Math.PI / 2 - TILT; }
+      else { grp.position.set(-WMID, WALL_LOW, along); grp.rotation.y = Math.PI / 2 - TILT; } // west
       rampart.add(grp);
     };
-    // Alternating Solana / pump.fun around the four walls, clear of the GULAG
-    // (west, along 0) and NO ONE ESCAPES (north, along -14) banners and of the
-    // corner towers (|along| < ~46).
+    // One Solana flag (north) and one pump.fun flag (west), a symmetric pair on
+    // the two camera-facing far walls. The Solana flag stands where the old
+    // Solana banner hung (north, along 15). Each cloth flies AWAY from the
+    // centre banner toward its corner tower: GULAG is on west along 0 and
+    // NO ONE ESCAPES on north along -14, so both flags sit clear of them.
     placeFlag("north", 16, solFlag, 1);
-    placeFlag("west", 16, pumpFlag, 1);
-    placeFlag("east", -16, solFlag, -1);
-    placeFlag("south", -16, pumpFlag, -1);
+    placeFlag("west", 16, pumpFlag, -1);
 
 
     scene.add(rampart);
