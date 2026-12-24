@@ -5,6 +5,10 @@
   "scripts": {
     "dev": "npx wrangler dev",
     "deploy": "npx wrangler deploy",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "stress": "node scripts/stress-test.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "^4.177.0"
   }
 }
