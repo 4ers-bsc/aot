@@ -9,7 +9,7 @@
 
 import * as THREE from "three";
 import { escapeHtml } from "./utils.js";
-import { APPEARANCE_PRESETS } from "./appearance.js";
+import { APPEARANCE_PRESETS, skinKey } from "./appearance.js";
 import { WALL_THEME } from "./wallThemes.js";
 import { getSnowPack, warmSnowPacks } from "./snowStyles.js";
 import { buildOuterTerrain } from "./outerTerrain.js";
@@ -1414,6 +1414,93 @@ export function createArenaGame(options) {
       }
     };
   }
+  // Procedural canvas maps for degentx. Each body owns its textures so
+  // disposeObject3D can free them with the fighter that created them.
+  function makeCanvasTex(size, paint) {
+    const c = document.createElement("canvas");
+    c.width = c.height = size;
+    paint(c.getContext("2d"), size);
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.magFilter = THREE.NearestFilter;
+    tex.minFilter = THREE.NearestFilter;
+    return tex;
+  }
+  function paintDiamonds(x, size) {
+    x.fillStyle = "#f4f6f8";
+    x.fillRect(0, 0, size, size);
+    for (let i = 0; i < 90; i++) {
+      const px = Math.random() * size, py = Math.random() * size;
+      const r = 1.2 + Math.random() * 2.4;
+      const g = 210 + Math.floor(Math.random() * 45);
+      x.fillStyle = `rgb(${g},${g + 2},${Math.min(255, g + 8)})`;
+      x.beginPath(); x.arc(px, py, r, 0, Math.PI * 2); x.fill();
+      x.fillStyle = "rgba(255,255,255,0.9)";
+      x.fillRect(px - 0.6, py - 0.6, 1.2, 1.2);
+    }
+    for (let i = 0; i < 28; i++) {
+      const px = Math.random() * size, py = Math.random() * size;
+      x.fillStyle = Math.random() > 0.5 ? "#ffffff" : "#cfd6de";
+      x.fillRect(px, py, 1, 3);
+      x.fillRect(px - 1, py + 1, 3, 1);
+    }
+  }
+  function paintFingerprint(x, size) {
+    x.fillStyle = "#d5d8de";
+    x.fillRect(0, 0, size, size);
+    x.strokeStyle = "#8b9098";
+    x.lineWidth = 1;
+    for (let i = 0; i < 9; i++) {
+      x.beginPath();
+      x.ellipse(size * 0.5, size * 0.55, 4 + i * 2.4, 6 + i * 2.6, 0.2, 0.2, Math.PI * 1.7);
+      x.stroke();
+    }
+    x.strokeStyle = "#eef1f4";
+    for (let y = 2; y < size; y += 3) {
+      x.beginPath(); x.moveTo(0, y); x.lineTo(size, y + 1); x.stroke();
+    }
+  }
+  function paintGlitchLabel(x, size) {
+    const colors = ["#ff3b6b", "#ffd23b", "#3bff8a", "#3bc8ff", "#b43bff", "#ffffff", "#111111"];
+    const cell = size / 8;
+    for (let cy = 0; cy < 8; cy++) for (let cx = 0; cx < 8; cx++) {
+      x.fillStyle = colors[(cx * 3 + cy * 5 + ((cx * cy) % 3)) % colors.length];
+      x.fillRect(cx * cell, cy * cell, cell, cell);
+    }
+    x.fillStyle = "rgba(255,255,255,0.35)";
+    x.fillRect(0, size * 0.35, size, 2);
+    x.fillStyle = "rgba(0,0,0,0.35)";
+    x.fillRect(size * 0.2, 0, 2, size);
+  }
+  function paintIridescent(x, size) {
+    const bands = ["#1a1020", "#3d1a4a", "#1a3d2a", "#14283d", "#4a1020", "#2a1840", "#0e2a22"];
+    for (let y = 0; y < size; y++) {
+      x.fillStyle = bands[Math.floor(y / (size / bands.length)) % bands.length];
+      x.fillRect(0, y, size, 1);
+    }
+    for (let i = 0; i < 18; i++) {
+      x.fillStyle = ["#5dff9a", "#c46bff", "#4db7ff", "#c42848"][i % 4];
+      x.globalAlpha = 0.55;
+      x.fillRect(Math.random() * size, Math.random() * size, 2 + Math.random() * 6, 1 + Math.random() * 3);
+    }
+    x.globalAlpha = 1;
+  }
+  const DIAMOND_TILE = 0.55;
+  function diamondUv(mesh, w, h, d, tex) {
+    const uv = mesh.geometry.attributes.uv;
+    [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]].forEach(([fu, fv], f) => {
+      const ou = Math.random(), ov = Math.random();
+      for (let i = f * 4; i < f * 4 + 4; i++) {
+        uv.setXY(i, ou + uv.getX(i) * fu / DIAMOND_TILE, ov + uv.getY(i) * fv / DIAMOND_TILE);
+      }
+    });
+    mesh.material.map = tex;
+    mesh.material.metalness = 0.38;
+    mesh.material.roughness = 0.32;
+    mesh.material.needsUpdate = true;
+    return mesh;
+  }
+
   // Style "2": black/gold armored knight — gold-piped helmet with glowing eyes
   // and smile, pauldrons, centered GULAG chest plate, belted tabard, gauntlets.
   function buildKnightBody(P) {
@@ -1519,17 +1606,154 @@ export function createArenaGame(options) {
       }
     };
   }
+  // Style "3": degentx — diamond-white ape in a rhinestone suit, matte grey
+  // face, iridescent spiked crown, fingerprint right hand and glitch-label
+  // bottle. Built in the same voxel pipeline as the other fighters so it
+  // walks, attacks and holds weapons with the shared limb pivots.
+  function buildDegentxBody(P) {
+    const diamonds = makeCanvasTex(64, paintDiamonds);
+    const suit = (w, h, d, color) => diamondUv(box(w, h, d, color), w, h, d, diamonds);
+    const suitLimb = (w, h, d, color) => {
+      const l = limb(w, h, d, color);
+      diamondUv(l.mesh, w, h, d, diamonds);
+      return l;
+    };
+    const grey = (w, h, d) => {
+      const m = box(w, h, d, P.skin);
+      m.material.roughness = 0.92;
+      m.material.metalness = 0.02;
+      return m;
+    };
+
+    // Legs — diamond trousers and pale dress shoes
+    const legL = suitLimb(0.36, 0.70, 0.36, P.pants), legR = suitLimb(0.36, 0.70, 0.36, P.pants);
+    legL.position.set(-0.22, 0.94, 0); legR.position.set(0.22, 0.94, 0);
+    const shoeL = box(0.36, 0.16, 0.54, 0xe8eaee); shoeL.position.set(0, -0.86, 0.09);
+    const shoeR = box(0.36, 0.16, 0.54, 0xe8eaee); shoeR.position.set(0, -0.86, 0.09);
+    shoeL.material.metalness = 0.4; shoeL.material.roughness = 0.3;
+    shoeR.material.metalness = 0.4; shoeR.material.roughness = 0.3;
+    legL.add(shoeL); legR.add(shoeR);
+
+    // Jacket — broad diamond body, padded shoulders, skirt over the hips
+    const torso = suit(1.08, 1.02, 0.62, P.gi); torso.position.y = 1.42;
+    const skirt = suit(1.08, 0.28, 0.64, P.gi); skirt.position.y = 0.80;
+    const padL = suit(0.34, 0.20, 0.40, P.gi); padL.position.set(-0.68, 1.90, 0);
+    const padR = suit(0.34, 0.20, 0.40, P.gi); padR.position.set( 0.68, 1.90, 0);
+    // Solid black V-neck, diamond lapels, pocket square on the left chest
+    const shirt = box(0.34, 0.52, 0.05, 0x070709); shirt.position.set(0, 1.66, 0.30);
+    const vL = box(0.10, 0.58, 0.04, 0x070709); vL.position.set(-0.12, 1.64, 0.315); vL.rotation.z =  0.38;
+    const vR = box(0.10, 0.58, 0.04, 0x070709); vR.position.set( 0.12, 1.64, 0.315); vR.rotation.z = -0.38;
+    const lapelL = suit(0.16, 0.62, 0.05, P.gi); lapelL.position.set(-0.22, 1.66, 0.325); lapelL.rotation.z =  0.28;
+    const lapelR = suit(0.16, 0.62, 0.05, P.gi); lapelR.position.set( 0.22, 1.66, 0.325); lapelR.rotation.z = -0.28;
+    const pocket = box(0.16, 0.05, 0.04, 0xf7f8fa); pocket.position.set(-0.32, 1.70, 0.33);
+    const pocketPeak = box(0.06, 0.07, 0.04, 0xffffff); pocketPeak.position.set(-0.32, 1.75, 0.33);
+
+    // Arms — diamond sleeves. Left hand matches the suit; right hand is the
+    // silver fingerprint grip holding the bottle.
+    const armL = suitLimb(0.28, 0.64, 0.28, P.gi), armR = suitLimb(0.28, 0.64, 0.28, P.gi);
+    armL.position.set(-0.68, 1.72, 0); armR.position.set(0.68, 1.72, 0);
+    const printTex = makeCanvasTex(32, paintFingerprint);
+    const handL = box(0.26, 0.22, 0.28, 0xe8eaee); handL.position.y = -0.80;
+    const handR = box(0.28, 0.24, 0.30, 0xd5d8de); handR.position.y = -0.80;
+    handR.material.map = printTex;
+    handR.material.metalness = 0.55;
+    handR.material.roughness = 0.28;
+    const fingerA = box(0.06, 0.14, 0.07, 0xd5d8de); fingerA.position.set(-0.08, -0.94, 0.10);
+    const fingerB = box(0.06, 0.16, 0.07, 0xd5d8de); fingerB.position.set(0.00, -0.96, 0.12);
+    const fingerC = box(0.06, 0.14, 0.07, 0xd5d8de); fingerC.position.set(0.08, -0.94, 0.10);
+    fingerA.material.map = fingerB.material.map = fingerC.material.map = printTex;
+    armL.add(handL); armR.add(handR, fingerA, fingerB, fingerC);
+
+    // Bottle / flask with the glitchy rainbow label, hung from the right hand
+    const bottle = new THREE.Group();
+    const flask = box(0.22, 0.46, 0.12, 0xe8eaee); flask.position.set(0.02, -1.08, 0.16);
+    flask.material.metalness = 0.45; flask.material.roughness = 0.28;
+    const cap = box(0.10, 0.08, 0.08, 0xf4f6f8); cap.position.set(0.02, -0.82, 0.16);
+    const label = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.16, 0.16),
+      new THREE.MeshBasicMaterial({ map: makeCanvasTex(32, paintGlitchLabel) })
+    );
+    label.position.set(0.02, -1.08, 0.225);
+    bottle.add(flask, cap, label);
+    armR.add(bottle);
+
+    // Head — diamond fur, matte grey ape face, heavy brow, half-lidded eyes
+    const headGroup = new THREE.Group(); headGroup.position.set(0, 2.18, 0.06);
+    const head = suit(0.66, 0.56, 0.58, P.hair);
+    const face = grey(0.50, 0.28, 0.04); face.position.set(0, 0.02, 0.30);
+    const muzzle = grey(0.40, 0.22, 0.16); muzzle.position.set(0, -0.16, 0.34);
+    const brow = grey(0.54, 0.08, 0.08); brow.position.set(0, 0.16, 0.32);
+    const browDropL = grey(0.16, 0.05, 0.06); browDropL.position.set(-0.16, 0.12, 0.33); browDropL.rotation.z =  0.25;
+    const browDropR = grey(0.16, 0.05, 0.06); browDropR.position.set( 0.16, 0.12, 0.33); browDropR.rotation.z = -0.25;
+    const eyeL = box(0.12, 0.05, 0.03, 0x2a2c30); eyeL.position.set(-0.13, 0.05, 0.325);
+    const eyeR = box(0.12, 0.05, 0.03, 0x2a2c30); eyeR.position.set( 0.13, 0.05, 0.325);
+    const lidL = grey(0.13, 0.04, 0.035); lidL.position.set(-0.13, 0.08, 0.33);
+    const lidR = grey(0.13, 0.04, 0.035); lidR.position.set( 0.13, 0.08, 0.33);
+    const nose = grey(0.16, 0.10, 0.08); nose.position.set(0, -0.08, 0.42);
+    const ink = new THREE.MeshStandardMaterial({ color: 0x1a1c1e, roughness: 0.9, metalness: 0.02 });
+    const nostrilL = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.03, 0.02), ink); nostrilL.position.set(-0.05, -0.10, 0.46);
+    const nostrilR = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.03, 0.02), ink); nostrilR.position.set( 0.05, -0.10, 0.46);
+    const mouth = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.025, 0.02), ink); mouth.position.set(0, -0.22, 0.43);
+    const earL = grey(0.10, 0.20, 0.16); earL.position.set(-0.38, 0.02, -0.02);
+    const earR = grey(0.10, 0.20, 0.16); earR.position.set( 0.38, 0.02, -0.02);
+    const earInL = grey(0.03, 0.12, 0.08); earInL.position.set(-0.43, 0.02, -0.02);
+    const earInR = grey(0.03, 0.12, 0.08); earInR.position.set( 0.43, 0.02, -0.02);
+
+    // Iridescent spiked crown
+    const crownMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff, map: makeCanvasTex(32, paintIridescent),
+      metalness: 0.82, roughness: 0.22, emissive: 0x2a1840, emissiveIntensity: 0.28
+    });
+    const crown = new THREE.Group(); crown.position.set(0, 0.30, -0.02);
+    const band = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.08, 0.54), crownMat);
+    band.castShadow = true;
+    crown.add(band);
+    const spikes = [
+      [0, 0.28, 0.22, 0.07, 0.42], [0.20, 0.26, 0.10, 0.06, 0.38], [-0.20, 0.26, 0.10, 0.06, 0.38],
+      [0.26, 0.22, -0.10, 0.055, 0.34], [-0.26, 0.22, -0.10, 0.055, 0.34],
+      [0.10, 0.24, -0.22, 0.05, 0.36], [-0.10, 0.24, -0.22, 0.05, 0.36]
+    ];
+    for (const [x, y, z, r, h] of spikes) {
+      const spike = new THREE.Mesh(new THREE.ConeGeometry(r, h, 5), crownMat);
+      spike.position.set(x, y, z);
+      spike.rotation.z = x * 0.35;
+      spike.rotation.x = -z * 0.25;
+      spike.castShadow = true;
+      crown.add(spike);
+    }
+    headGroup.add(head, face, muzzle, brow, browDropL, browDropR, eyeL, eyeR, lidL, lidR,
+                  nose, nostrilL, nostrilR, mouth, earL, earR, earInL, earInR, crown);
+
+    return {
+      legL, legR, armL, armR,
+      nodes: [
+        legL, legR, torso, skirt, padL, padR, shirt, vL, vR, lapelL, lapelR, pocket, pocketPeak,
+        armL, armR, headGroup
+      ],
+      parts: {
+        skin: [face.material, muzzle.material, brow.material, browDropL.material, browDropR.material,
+               lidL.material, lidR.material, nose.material, earL.material, earR.material,
+               earInL.material, earInR.material],
+        gi: [torso.material, skirt.material, padL.material, padR.material, lapelL.material, lapelR.material,
+             armL.mesh.material, armR.mesh.material],
+        trim: [],
+        pants: [legL.mesh.material, legR.mesh.material],
+        hair: [head.material]
+      }
+    };
+  }
+  const BODY_BUILDERS = { 1: buildMartialBody, 2: buildKnightBody, 3: buildDegentxBody };
   // Swap a fighter's body in place: dispose the old subtree (weapons included —
   // they hang off the old armR), attach the new one, and re-point every animated
   // reference. The fighter's group, position, bar, and combat state are untouched.
   function applyBody(f, style, P) {
     if (f.body) { f.group.remove(f.body); disposeObject3D(f.body); }
-    const b = style === "2" ? buildKnightBody(P) : buildMartialBody(P);
+    f.bodyStyle = skinKey(style) || "1";
+    const b = BODY_BUILDERS[f.bodyStyle](P);
     const body = new THREE.Group();
     body.add(...b.nodes);
     f.group.add(body);
     f.body = body;
-    f.bodyStyle = style === "2" ? "2" : "1";
     f.legL = b.legL; f.legR = b.legR; f.armL = b.armL; f.armR = b.armR;
     f.parts = b.parts;
     // The knight carries the glowing gold blade; other weapons are shared.
@@ -1582,8 +1806,9 @@ export function createArenaGame(options) {
     return {
       setAppearance(style, colors) {
         if (body) { pScene.remove(body); disposeObject3D(body); }
-        const b = style === "2" ? buildKnightBody(colors) : buildMartialBody(colors);
-        b.armR.add(makeSword(style === "2" ? colors.trim : null));
+        const skin = skinKey(style) || "1";
+        const b = BODY_BUILDERS[skin](colors);
+        b.armR.add(makeSword(skin === "2" ? colors.trim : null));
         body = new THREE.Group();
         body.add(...b.nodes);
         body.rotation.y = 0.5;
@@ -4616,11 +4841,11 @@ export function createArenaGame(options) {
 
   // -- Public API -----------------------------------------------------------
   return {
-    // Swap the local player's body style ("1" martial artist, "2" knight) and
-    // part colors. Passing null reverts to the theme default.
+    // Swap the local player's body style ("1" martial artist, "2" knight,
+    // "3" degentx) and part colors. Passing null reverts to the theme default.
     setPlayerAppearance(appearance) {
       playerAppearance = appearance
-        ? { style: appearance.style === "2" ? "2" : "1", colors: { ...appearance.colors } }
+        ? { style: skinKey(appearance.style) || "1", colors: { ...appearance.colors } }
         : null;
       applyBody(player, playerAppearance?.style || "1", playerAppearance?.colors || theme.player);
       setFighterBright(player, visualFlags.brightPlayers);
@@ -4788,7 +5013,7 @@ export function createArenaGame(options) {
       if (typeof snap.level === "number") f.level = snap.level;
       // Opponents wear their own saved skin. The snapshot carries the skin id;
       // the first one (or a change) swaps the body / recolors from the preset.
-      const skin = snap.skin === "2" ? "2" : snap.skin === "1" ? "1" : null;
+      const skin = skinKey(snap.skin);
       if (skin && f.netSkin !== skin) {
         f.netSkin = skin;
         if (f.bodyStyle !== skin) applyBody(f, skin, APPEARANCE_PRESETS[skin]);

@@ -52,6 +52,7 @@ Requirements: PostgreSQL 14+ server binaries with `pgcrypto`
 |---|---|
 | `10_review_fixes_security` | profiles: no table-wide UPDATE for players, skin/name still editable, guard trigger; `enforce_rate_limit` not callable by players; `login_wallets_of` service-role only; money tables protected from admin wipes; pot uses the saved entry fee; `settle_authoritative_match` present |
 | `11_pot_leave_saved_fee` | leaving a waiting lobby subtracts the fee saved on the match |
+| `12_degentx_skin` | skin 3 (degentx) can be saved and chosen at onboarding; unknown ids stay rejected |
 
 The runner forces `timezone=UTC` because `started_at` is written with
 `timezone('utc', now())` into `timestamptz`, which shifts by the session offset
