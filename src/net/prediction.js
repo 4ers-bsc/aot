@@ -7,10 +7,10 @@
 //
 // With a server that echoes the last processed input sequence per player
 // (snapshot row.seq), the client instead:
-//   1. records every intent it hands to the network, stamped with the time,
+//   1. records every intent it hands to the network, stamped with seq + time,
 //   2. on each snapshot, takes the authoritative position and movement state,
 //   3. re-simulates its own movement from there up to "now", using the inputs
-//      the server had applied at each moment, and
+//      the server had not yet acknowledged, and
 //   4. eases the rendered position toward that predicted position.
 // Without row.seq (older server) the caller keeps the previous correction.
 
@@ -25,10 +25,10 @@ const HISTORY_MS = 4000;
 function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
 
 export function createInputLog() {
-  const entries = []; // { t, intent }
+  const entries = []; // { t, seq, intent }
   return {
-    record(intent, t = performance.now()) {
-      entries.push({ t, intent: { ...intent } });
+    record(intent, t = performance.now(), seq = 0) {
+      entries.push({ t, seq: Number(seq) || 0, intent: { ...intent } });
       while (entries.length && t - entries[0].t > HISTORY_MS) entries.shift();
     },
     clear() { entries.length = 0; },
@@ -40,6 +40,18 @@ export function createInputLog() {
         if (entries[i].t <= ts) return entries[i];
       }
       return null;
+    },
+    bySeq(seq) {
+      const want = Number(seq) || 0;
+      if (!want) return null;
+      for (let i = entries.length - 1; i >= 0; i--) {
+        if (entries[i].seq === want) return entries[i];
+      }
+      return null;
+    },
+    afterSeq(seq) {
+      const ack = Number(seq) || 0;
+      return entries.filter((e) => e.seq > ack);
     },
   };
 }
@@ -90,10 +102,13 @@ function tickCooldowns(p, dt) {
 
 // Re-simulate local movement from the snapshot state forward to "now".
 //   snapshotAt: client time the snapshot arrived.
-//   rttMs: estimated round trip; the snapshot describes the server about
-//          rtt/2 ago, and an input recorded at client time t reaches the
-//          server at about t + rtt/2.
-// The server timeline therefore maps to client time minus rtt.
+//   rttMs: estimated round trip. An input recorded at client time t is
+//          acknowledged in a snapshot that arrives about t + rtt later, so
+//          unacknowledged inputs are those recorded after snapshotAt - rtt
+//          (or, when seq is present, those with seq > row.seq).
+// Replay continues through nowMs. The previous mapping used
+//   cursor = snapshotAt - rtt/2, end = nowMs - rtt/2
+// which replayed 0 ms at snapshot arrival and snapped the fighter back by 1 RTT.
 export function predictFromSnapshot({ arena, row, snapT, log, snapshotAt, nowMs, rttMs }) {
   const p = {
     x: row.x, z: row.z,
@@ -104,24 +119,26 @@ export function predictFromSnapshot({ arena, row, snapT, log, snapshotAt, nowMs,
     dashZ: Number(row.dz) || 0,
   };
   const rtt = Math.max(0, Number(rttMs) || 0);
-  // Cursor in "server time mapped to client clock": snapshot describes server
-  // state from rtt/2 before arrival.
-  let cursor = snapshotAt - rtt / 2;
-  const end = nowMs - rtt / 2;
-  // Input applied by the server at mapped time c was recorded at c - rtt.
-  const inputAt = (c) => log.at(c - rtt);
+  const ackSeq = Number(row?.seq) || 0;
+  const acked = ackSeq && log?.bySeq ? log.bySeq(ackSeq) : null;
+  // Start at the acknowledged input's send time when we have it; otherwise
+  // the snapshot describes a server state whose last input left ~rtt ago.
+  let cursor = acked ? acked.t : (Number(snapshotAt) || 0) - rtt;
+  const end = Number(nowMs) || 0;
+  if (cursor > end) cursor = end;
   let tSec = Number(snapT) || 0;
   let guard = 0;
   while (cursor + TICK_DT * 1000 <= end + 1e-6 && guard++ < 80) {
-    const e = inputAt(cursor + TICK_DT * 1000);
+    const next = cursor + TICK_DT * 1000;
+    const e = log.at(next);
     tickCooldowns(p, TICK_DT);
     if (e) stepMovement(arena, p, e.intent, TICK_DT, tSec);
-    cursor += TICK_DT * 1000;
+    cursor = next;
     tSec += TICK_DT;
   }
   const rest = (end - cursor) / 1000;
   if (rest > 1e-4 && rest < TICK_DT) {
-    const e = inputAt(end);
+    const e = log.at(end);
     if (e) {
       tickCooldowns(p, rest);
       stepMovement(arena, p, e.intent, rest, tSec);

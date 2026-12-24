@@ -16,6 +16,11 @@ import { buildOuterTerrain } from "./outerTerrain.js";
 import { initSfx, setSfxEnabled, playSfx, setWaterLoop } from "./sound.js";
 import { generateArena } from "../shared/sim/arena.js";
 import { createInputLog, predictFromSnapshot } from "./net/prediction.js";
+import {
+  skipLocalShotReplay, mergeAuthoritativeCooldown, mergeDashCooldown,
+  LOCAL_SHOT_PENDING_MS,
+} from "./net/combatSync.js";
+import { pushRemoteSnapshot, interpolateRemote, TELEPORT_DIST } from "./net/interp.js";
 
 const TILE = 2;
 const MAP_TILES = 50;
@@ -2314,10 +2319,10 @@ export function createArenaGame(options) {
     const seen = new Set();
     root.traverse((o) => {
       if (o.isInstancedMesh) o.dispose(); // frees instance matrix/color buffers
-      if (o.geometry && !seen.has(o.geometry)) { seen.add(o.geometry); o.geometry.dispose(); }
+      if (o.geometry && !o.geometry.userData?.shared && !seen.has(o.geometry)) { seen.add(o.geometry); o.geometry.dispose(); }
       const mats = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
       for (const m of mats) {
-        if (seen.has(m)) continue;
+        if (seen.has(m) || m.userData?.shared) continue;
         seen.add(m);
         for (const tex of [m.map, m.bumpMap, m.normalMap, m.roughnessMap, m.emissiveMap, m.metalnessMap, m.alphaMap]) {
           if (!tex || tex.userData?.shared || seen.has(tex)) continue;
@@ -3521,8 +3526,12 @@ export function createArenaGame(options) {
   let netArena = null;
   let netArenaSeed = null;
   let getNetRtt = () => null;
+  let flushNetIntent = () => {};
   let reconcileBase = null; // { row, snapT, at } latest authoritative local state
   let lastServerSeqSeen = null;
+  let lastSentSeq = 0;
+  // Optimistic local ranged shot waiting for the matching server snapshot / event.
+  let pendingLocalShot = null; // { weapon, seq, until }
 
   // Ease the rendered local fighter toward the position predicted from the
   // latest authoritative snapshot plus the inputs sent since. Runs every frame
@@ -3874,7 +3883,10 @@ export function createArenaGame(options) {
     spawnDashTrail(player);
     playDashSfx();
     lastLocalDashAt = performance.now();
-    if (authoritative) authDashPulse = 4;
+    if (authoritative) {
+      authDashPulse = 4;
+      flushNetIntent();
+    }
   }
   function spawnDashTrail(f = player) {
     const src = f?.group || player.group;
@@ -3888,14 +3900,65 @@ export function createArenaGame(options) {
     dashTrails.push({ mesh, t: 0 });
   }
   function playDashSfx() { tone(220, 0.08, "sawtooth", 0.035); }
+  // Shared shot / slash VFX. Geometries and bullet materials live for the
+  // lifetime of the match view; per-instance flash/slash materials are pooled
+  // so opacity can animate independently without allocating every shot.
+  function markShared(res) {
+    if (res) res.userData.shared = true;
+    return res;
+  }
+  const vfxGeo = {
+    muzzle: markShared(new THREE.SphereGeometry(0.22, 6, 5)),
+    slash: markShared(new THREE.RingGeometry(0.45, 1.15, 12, 1, 0, Math.PI * 0.9)),
+    pistolBase: markShared(new THREE.SphereGeometry(0.13 * 1.35, 6, 5)),
+    pistolTip: markShared(new THREE.SphereGeometry(0.13, 6, 5)),
+    sniperBase: markShared(new THREE.SphereGeometry(0.22 * 1.35, 6, 5)),
+    sniperTip: markShared(new THREE.SphereGeometry(0.22, 6, 5)),
+  };
+  const vfxMat = {
+    bulletBase: markShared(new THREE.MeshBasicMaterial({ color: 0x0a0a0a })),
+    bulletTip: markShared(new THREE.MeshBasicMaterial({ color: 0xFFD700 })),
+  };
+  const muzzlePool = [];
+  const slashPool = [];
+  const bulletPool = [];
+  function takeMuzzleMesh() {
+    const mesh = muzzlePool.pop() || new THREE.Mesh(
+      vfxGeo.muzzle,
+      markShared(new THREE.MeshBasicMaterial({ color: 0xfff2a8, transparent: true, opacity: 0.95 })),
+    );
+    mesh.material.opacity = 0.95;
+    mesh.scale.setScalar(1);
+    mesh.visible = true;
+    return mesh;
+  }
+  function takeSlashMesh() {
+    const mesh = slashPool.pop() || new THREE.Mesh(
+      vfxGeo.slash,
+      markShared(new THREE.MeshBasicMaterial({ color: 0xffe6a8, transparent: true, opacity: 0.85, side: THREE.DoubleSide })),
+    );
+    mesh.material.opacity = 0.85;
+    mesh.scale.setScalar(1);
+    mesh.visible = true;
+    return mesh;
+  }
+  function takeBulletGroup(sniper) {
+    const g = bulletPool.pop() || (() => {
+      const group = new THREE.Group();
+      group.add(new THREE.Mesh(vfxGeo.pistolBase, vfxMat.bulletBase));
+      group.add(new THREE.Mesh(vfxGeo.pistolTip, vfxMat.bulletTip));
+      return group;
+    })();
+    g.children[0].geometry = sniper ? vfxGeo.sniperBase : vfxGeo.pistolBase;
+    g.children[1].geometry = sniper ? vfxGeo.sniperTip : vfxGeo.pistolTip;
+    g.visible = true;
+    return g;
+  }
   const muzzleFlashes = [];
   function spawnMuzzleFlash(att) {
     if (!att?.group) return;
     const fx = Math.sin(att.facing), fz = Math.cos(att.facing);
-    const flash = new THREE.Mesh(
-      new THREE.SphereGeometry(0.22, 6, 5),
-      new THREE.MeshBasicMaterial({ color: 0xfff2a8, transparent: true, opacity: 0.95 })
-    );
+    const flash = takeMuzzleMesh();
     flash.position.set(att.group.position.x + fx * 0.85, 1.5 * CHAR_SCALE, att.group.position.z + fz * 0.85);
     scene.add(flash);
     muzzleFlashes.push({ mesh: flash, t: 0 });
@@ -3908,7 +3971,7 @@ export function createArenaGame(options) {
       fl.mesh.scale.setScalar(1 + fl.t * 8);
       if (fl.t >= 0.08) {
         scene.remove(fl.mesh);
-        disposeObject3D(fl.mesh);
+        muzzlePool.push(fl.mesh);
         muzzleFlashes.splice(i, 1);
       }
     }
@@ -3916,10 +3979,7 @@ export function createArenaGame(options) {
   const slashFx = [];
   function spawnSlash(f) {
     if (!f?.group) return;
-    const mesh = new THREE.Mesh(
-      new THREE.RingGeometry(0.45, 1.15, 12, 1, 0, Math.PI * 0.9),
-      new THREE.MeshBasicMaterial({ color: 0xffe6a8, transparent: true, opacity: 0.85, side: THREE.DoubleSide })
-    );
+    const mesh = takeSlashMesh();
     mesh.rotation.x = -Math.PI / 2;
     mesh.rotation.z = -f.facing;
     mesh.position.set(f.group.position.x, 0.9 * CHAR_SCALE, f.group.position.z);
@@ -3934,7 +3994,7 @@ export function createArenaGame(options) {
       s.mesh.scale.setScalar(1 + s.t * 2.4);
       if (s.t >= 0.18) {
         scene.remove(s.mesh);
-        disposeObject3D(s.mesh);
+        slashPool.push(s.mesh);
         slashFx.splice(i, 1);
       }
     }
@@ -4011,19 +4071,16 @@ export function createArenaGame(options) {
     // Each gun gets its own report: pistol → pistol, sniper → sniper.
     playSfx(weapon?.id === "sniper" ? "sniper" : "pistol");
     spawnMuzzleFlash(att);
-    if (att === player) lastLocalShotAt = performance.now();
-    const bulletSize  = weapon?.bulletSize  ?? 0.13;
+    if (att === player) {
+      lastLocalShotAt = performance.now();
+      pendingLocalShot = {
+        weapon: weapon?.id || "pistol",
+        seq: lastSentSeq,
+        until: lastLocalShotAt + LOCAL_SHOT_PENDING_MS,
+      };
+    }
     const bulletSpeed = weapon?.bulletSpeed ?? 46;
-    const bGroup = new THREE.Group();
-    const baseM = new THREE.Mesh(
-      new THREE.SphereGeometry(bulletSize * 1.35, 6, 5),
-      new THREE.MeshBasicMaterial({ color: 0x0a0a0a })
-    );
-    const tipM = new THREE.Mesh(
-      new THREE.SphereGeometry(bulletSize, 6, 5),
-      new THREE.MeshBasicMaterial({ color: 0xFFD700 })
-    );
-    bGroup.add(baseM, tipM);
+    const bGroup = takeBulletGroup(weapon?.id === "sniper");
     const fx = Math.sin(att.facing), fz = Math.cos(att.facing);
     bGroup.position.set(att.group.position.x + fx * 0.8, 1.5 * CHAR_SCALE, att.group.position.z + fz * 0.8);
     scene.add(bGroup);
@@ -4040,7 +4097,7 @@ export function createArenaGame(options) {
       if (dist <= step || dist < 0.5) {
         if (b.def && !b.def.dead) applyDamage(b.def, b.dmg, b.bySelf);
         scene.remove(b.mesh);
-        disposeObject3D(b.mesh);
+        bulletPool.push(b.mesh);
         bullets.splice(i, 1);
       } else {
         b.mesh.position.addScaledVector(_bulletDir.normalize(), step);
@@ -4155,6 +4212,7 @@ export function createArenaGame(options) {
       if (authoritative) {
         if (w.id === "sniper") sniperHoldUntil = performance.now() + 1000;
         if (w.ranged) fireBullet(player, def, 0, false, w);
+        flushNetIntent();
         return true;
       }
       // Optimistic: apply the same damage locally and tell everyone. All
@@ -4411,6 +4469,22 @@ export function createArenaGame(options) {
     if (f.cdTimer > 0) f.cdTimer -= dt;
     if (f.atkAnim > 0) f.atkAnim -= dt;
     f.moving = false;
+    if (authoritative && f.snapBuf?.length) {
+      const pose = interpolateRemote(f.snapBuf, performance.now());
+      if (pose) {
+        const dx = pose.x - f.group.position.x, dz = pose.z - f.group.position.z;
+        const dist = Math.hypot(dx, dz);
+        f.group.position.x = pose.x;
+        f.group.position.z = pose.z;
+        if (dist > TELEPORT_DIST) f.walkPhase = 0;
+        if (typeof pose.facing === "number") f.facing = pose.facing;
+        if (dist > 0.02) {
+          f.walkPhase += dt * f.speed * 1.6;
+          f.moving = true;
+        }
+        return;
+      }
+    }
     if (f.netTarget) netMove(f, f.netTarget.x, f.netTarget.z, dt);
   }
   function updateVisual(f, dt) {
@@ -4496,6 +4570,7 @@ export function createArenaGame(options) {
         player.atkAnim = 0.32;
         authAimX = tx; authAimZ = tz; authAttackPulse = 4;
         fireGrenade(player, tx, tz, dmg);
+        if (authoritative) flushNetIntent();
         if (!authoritative) options.onAttack?.({ fromId: localUserId, targetId: foe.userId, weapon: "frag", dmg, ranged: false, isGrenade: true, tx, tz });
         setMarker(tx, tz, 0xff8800, 0xcc5500);
         selectSlot(prevSlot !== 1 ? prevSlot : 2);
@@ -4516,6 +4591,13 @@ export function createArenaGame(options) {
       if ((player.weapon.chargeTime ?? 0) > 0) {
         pendingSniper = foe;
         player.chargeTimer = 0;
+        // Raise attack as soon as the local charge starts so the server
+        // charges in parallel instead of waiting for the 0.45 s local finish.
+        if (authoritative) {
+          authAimX = foe.group.position.x;
+          authAimZ = foe.group.position.z;
+          flushNetIntent();
+        }
         return;
       }
       playerAttack(foe);
@@ -4736,6 +4818,7 @@ export function createArenaGame(options) {
     else if (n === 4) { player.weapon = WEAPONS.sniper; player.attackTarget = null; player.chargeTimer = 0; updateWeaponVis(player); }
     player.cdTimer = weaponCdLeft(player.weapon.id);
     renderWeaponPanel(player.weapon);
+    if (authoritative) flushNetIntent();
   }
   slots.forEach((s) => s.addEventListener("click", () => selectSlot(parseInt(s.dataset.slot, 10))));
   function _onKeyDown(e) {
@@ -5489,11 +5572,12 @@ export function createArenaGame(options) {
       // (the old per-mesh dispose calls hit the group, which has no
       // geometry/material, and leaked the children) — and in-flight grenades /
       // explosion flashes were never cleared at all.
-      bullets.splice(0).forEach((b) => { scene.remove(b.mesh); disposeObject3D(b.mesh); });
+      bullets.splice(0).forEach((b) => { scene.remove(b.mesh); bulletPool.push(b.mesh); });
       grenades.splice(0).forEach((g) => { scene.remove(g.mesh); disposeObject3D(g.mesh); });
       explosions.splice(0).forEach((ex) => { scene.remove(ex.mesh); disposeObject3D(ex.mesh); });
-      muzzleFlashes.splice(0).forEach((fl) => { scene.remove(fl.mesh); disposeObject3D(fl.mesh); });
-      slashFx.splice(0).forEach((s) => { scene.remove(s.mesh); disposeObject3D(s.mesh); });
+      muzzleFlashes.splice(0).forEach((fl) => { scene.remove(fl.mesh); muzzlePool.push(fl.mesh); });
+      slashFx.splice(0).forEach((s) => { scene.remove(s.mesh); slashPool.push(s.mesh); });
+      pendingLocalShot = null;
       recentBlasts.clear();
       Object.assign(player, { hp: player.maxHp, dead: false, cdTimer: 0, atkAnim: 0, hurt: 0, moving: false, attackTarget: null, target: null, chargeTimer: 0 });
       player.group.rotation.set(0, player.group.rotation.y, 0);
@@ -5648,7 +5732,8 @@ export function createArenaGame(options) {
       const sniperHeld = sniperHoldUntil > 0 && performance.now() < sniperHoldUntil
         && player.weapon?.id === "sniper" && !player.dead;
       if (sniperHoldUntil > 0 && !sniperHeld) sniperHoldUntil = 0;
-      const attack = authAttackPulse > 0 || sniperHeld;
+      const sniperCharging = !!pendingSniper && player.weapon?.id === "sniper" && !player.dead;
+      const attack = authAttackPulse > 0 || sniperHeld || sniperCharging;
       if (authAttackPulse > 0) authAttackPulse -= 1;
       const dash = authDashPulse > 0 || dashLeft > 0 || dashHeld;
       if (authDashPulse > 0) authDashPulse -= 1;
@@ -5659,11 +5744,17 @@ export function createArenaGame(options) {
       };
     },
     // Called by the room client each time an input is actually sent.
-    recordSentIntent(intent) {
+    recordSentIntent(intent, seq) {
       if (!authoritative || !intent) return;
-      inputLog.record(intent, performance.now());
+      const n = Number(seq) || 0;
+      if (n) lastSentSeq = n;
+      if (pendingLocalShot && intent.attack && n && (!pendingLocalShot.seq || n > pendingLocalShot.seq)) {
+        pendingLocalShot.seq = n;
+      }
+      inputLog.record(intent, performance.now(), n);
     },
     setNetRttProvider(fn) { getNetRtt = typeof fn === "function" ? fn : () => null; },
+    setNetIntentFlush(fn) { flushNetIntent = typeof fn === "function" ? fn : () => {}; },
     applyAuthoritativeSnapshot(snap, localId) {
       if (!snap || !authoritative) return;
       const list = snap.players || [];
@@ -5674,11 +5765,24 @@ export function createArenaGame(options) {
           if (row.cds) {
             const prevSniperCd = weaponCds.sniper;
             const prevSwordCd = weaponCds.sword;
+            const nowMs = performance.now();
+            const snapSeq = Number(row.seq);
+            const pending = pendingLocalShot && nowMs < pendingLocalShot.until ? pendingLocalShot : null;
+            if (pendingLocalShot && nowMs >= pendingLocalShot.until) pendingLocalShot = null;
+            const mergeCd = (weapon, local, server) => mergeAuthoritativeCooldown({
+              localCd: local,
+              serverCd: server,
+              snapshotSeq: snapSeq,
+              pendingShotSeq: pending && pending.weapon === weapon ? pending.seq : null,
+              pendingUntil: pending && pending.weapon === weapon ? pending.until : null,
+              nowMs,
+            });
             weaponCds.sword = Math.max(0, Number(row.cds.sword) || 0);
-            weaponCds.pistol = Math.max(0, Number(row.cds.pistol) || 0);
-            weaponCds.sniper = Math.max(0, Number(row.cds.sniper) || 0);
+            weaponCds.pistol = mergeCd("pistol", weaponCds.pistol, row.cds.pistol);
+            weaponCds.sniper = mergeCd("sniper", weaponCds.sniper, row.cds.sniper);
             fragCd = Math.max(0, Number(row.cds.frag) || 0);
             player.cdTimer = weaponCdLeft(player.weapon?.id);
+            if (pendingLocalShot && Number(row.cds[pendingLocalShot.weapon]) > 0) pendingLocalShot = null;
             // Server confirmed the sniper shot: its cooldown started.
             if (sniperHoldUntil > 0 && prevSniperCd <= 0 && weaponCds.sniper > 0) sniperHoldUntil = 0;
             // Auto melee: the server swung the sword. Show the swing without
@@ -5690,6 +5794,14 @@ export function createArenaGame(options) {
               lastLocalSwingAt = performance.now();
             }
           }
+          if (typeof row.dashCd === "number") {
+            dashCd = mergeDashCooldown({
+              localCd: dashCd,
+              serverCd: row.dashCd,
+              lastLocalDashAt,
+              nowMs: performance.now(),
+            });
+          }
           const serverSeq = Number(row.seq);
           if (Number.isFinite(serverSeq) && inputLog.size > 0) {
             // Server echoes the last processed input: reconcile to the
@@ -5700,7 +5812,6 @@ export function createArenaGame(options) {
             reconcileLocalPlayer(0);
             continue;
           }
-          if (typeof row.dashCd === "number") dashCd = Math.max(0, row.dashCd);
           const dx = row.x - player.group.position.x;
           const dz = row.z - player.group.position.z;
           const dist = Math.hypot(dx, dz);
@@ -5716,6 +5827,13 @@ export function createArenaGame(options) {
           if (!f) continue;
           f.connected = row.connected !== false;
           f.netTarget = { x: row.x, z: row.z };
+          if (!f.snapBuf) f.snapBuf = [];
+          pushRemoteSnapshot(f.snapBuf, {
+            t: performance.now(),
+            x: row.x,
+            z: row.z,
+            facing: typeof row.facing === "number" ? row.facing : f.facing,
+          });
           f.hp = Math.max(0, row.hp);
           if (typeof row.facing === "number") f.facing = row.facing;
           if (row.weapon && WEAPONS[row.weapon]) { f.weapon = WEAPONS[row.weapon]; updateWeaponVis(f); }
@@ -5767,8 +5885,13 @@ export function createArenaGame(options) {
         const attId = ev.id || ev.fromId;
         const att = fighterById(attId);
         if (att && !att.dead) {
-          const skipLocal = att === player && performance.now() - lastLocalShotAt < 500;
-          if (!skipLocal) {
+          // Local client already drew this shot on fire. Never replay it,
+          // even when the server event arrives after the old 500 ms window
+          // (sniper charge + RTT is typically 550–700 ms). Opponent shots
+          // still render from the event. pendingLocalShot stays until the
+          // snapshot acknowledges the cooldown so a stale packet cannot
+          // reopen the weapon.
+          if (!skipLocalShotReplay(att === player)) {
             const weapon = WEAPONS[ev.weapon] || att.weapon || WEAPONS.pistol;
             if (typeof ev.facing === "number") att.facing = ev.facing;
             att.atkAnim = 0.32;
@@ -5858,6 +5981,12 @@ export function createArenaGame(options) {
       // texture, walls, snow, map objects, fighters, projectiles) before
       // dropping the GL context.
       disposeObject3D(scene);
+      for (const mesh of [...muzzlePool, ...slashPool]) {
+        mesh.material?.dispose();
+      }
+      muzzlePool.length = 0; slashPool.length = 0; bulletPool.length = 0;
+      for (const geo of Object.values(vfxGeo)) geo.dispose();
+      for (const mat of Object.values(vfxMat)) mat.dispose();
       renderer.dispose();
       mount.innerHTML = "";
     }
