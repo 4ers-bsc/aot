@@ -1065,44 +1065,15 @@ export function createArenaGame(options) {
       const dw = state.img.width * scale, dh = state.img.height * scale;
       g.drawImage(state.img, (W - dw) / 2, (H - dh) / 2, dw, dh);
     };
-    // pump.fun: the green/white diagonal capsule icon + "pump.fun" wordmark,
-    // drawn procedurally (no asset download).
-    const drawPumpFlag = (g, W, H) => {
+    // pump.fun: ONLY the attached pill logo (/pumpfun.png, transparent
+    // background), centred and contained. No wordmark.
+    const drawPumpFlag = (g, W, H, state) => {
       flagGround(g, W, H);
-      const icon = H * 0.6, cx = W * 0.25, cy = H * 0.5;
-      g.save();
-      g.translate(cx, cy);
-      g.rotate(-Math.PI / 4); // capsule runs bottom-left -> top-right
-      const L = icon, R = icon * 0.31;
-      const capsule = (x0, y0, x1, y1, r) => {
-        g.beginPath();
-        g.moveTo(x0 + r, y0); g.lineTo(x1 - r, y0); g.arc(x1 - r, y0 + r, r, -Math.PI / 2, Math.PI / 2);
-        g.lineTo(x0 + r, y1); g.arc(x0 + r, y0 + r, r, Math.PI / 2, Math.PI * 1.5);
-        g.closePath();
-      };
-      // White outline, green body.
-      capsule(-L / 2 - icon * 0.05, -R - icon * 0.05, L / 2 + icon * 0.05, R + icon * 0.05, R + icon * 0.05);
-      g.fillStyle = "#ffffff"; g.fill();
-      capsule(-L / 2, -R, L / 2, R, R);
-      g.fillStyle = "#5fcf4f"; g.fill();
-      // Diagonal split: the lower-left end of the capsule is white.
-      g.save(); capsule(-L / 2, -R, L / 2, R, R); g.clip();
-      g.fillStyle = "#ffffff";
-      g.beginPath(); g.moveTo(-L, -R * 1.2); g.lineTo(L * 0.05, -R * 1.2); g.lineTo(-L * 0.25, R * 1.2); g.lineTo(-L, R * 1.2); g.closePath(); g.fill();
-      // Green inner pill on the white end, white inner pill on the green end.
-      g.fillStyle = "#5fcf4f";
-      g.beginPath(); g.ellipse(-L * 0.27, 0, R * 0.42, R * 0.62, 0, 0, Math.PI * 2); g.fill();
-      g.fillStyle = "#ffffff";
-      g.beginPath(); g.ellipse(L * 0.27, 0, R * 0.42, R * 0.62, 0, 0, Math.PI * 2); g.fill();
-      g.restore();
-      g.restore();
-      // Wordmark.
-      g.textAlign = "left"; g.textBaseline = "middle";
-      g.font = `800 ${Math.round(H * 0.27)}px Arial, sans-serif`;
-      const tx = W * 0.4;
-      g.fillStyle = "#ffffff"; g.fillText("pump", tx, H * 0.52);
-      const pw = g.measureText("pump").width;
-      g.fillStyle = "#5fcf4f"; g.fillText(".fun", tx + pw, H * 0.52);
+      if (!state.img) return;
+      const padX = W * 0.12, padY = H * 0.16;
+      const scale = Math.min((W - padX * 2) / state.img.width, (H - padY * 2) / state.img.height);
+      const dw = state.img.width * scale, dh = state.img.height * scale;
+      g.drawImage(state.img, (W - dw) / 2, (H - dh) / 2, dw, dh);
     };
     const flagMat = (paint) => {
       const CW = Math.round(FLAG_W * 64), CH = Math.round(FLAG_H * 64);
@@ -1126,6 +1097,9 @@ export function createArenaGame(options) {
     const solImg = new Image();
     solImg.onload = () => { solFlag.state.img = solImg; solFlag.repaint(); };
     solImg.src = "/solana.png";
+    const pumpImg = new Image();
+    pumpImg.onload = () => { pumpFlag.state.img = pumpImg; pumpFlag.repaint(); };
+    pumpImg.src = "/pumpfun.png";
 
     // Place a flag on `wall` at `along`. The pole stands on the wall top and the
     // cloth flies along the wall in direction `dir`. Each flag is yawed ~20deg

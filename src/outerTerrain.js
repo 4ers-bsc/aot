@@ -34,18 +34,16 @@ const smooth = (a, b, x) => {
   return t * t * (3 - 2 * t);
 };
 
-// Cool, muted grey-white multiplier: keeps the snow texture's grain and drifts
-// but reads greyish/overcast next to the brighter arena floor.
-// The snow albedo is nearly flat white (241-255); the inside snow's drifts and
-// grain come from its normal map under the scene lights. The outer field only
-// gets the dim night fill (no wall floods), so the tint is boosted above 1 to
-// bring it to a cool greyish snow tone.
-export const OUTER_SNOW_TINT = [1.2, 1.27, 1.36];
-// Locked look (user request): the outside is always blackish — dark charcoal
-// snow that still shows the grain, with dark slate mountains/terrain. Same as
-// the former "blackish" tone at 100% brightness / Normal extent.
-export const OUTER_BLACKISH_SNOW = [0.24, 0.25, 0.29];
-const OUTER_BLACKISH_TERRAIN = [0.34, 0.35, 0.39];
+// Locked look (user request): the outside is always blackish. Colours are given
+// as sRGB hex so Three.js converts them to linear correctly; the earlier
+// [0.24, 0.25, 0.29] passed to setRGB() was a LINEAR value, which displays as
+// ~52% sRGB grey, and applySnowPack() then overwrote the snow tint with the old
+// bright greyish OUTER_SNOW_TINT -- which is why the outside looked grey.
+// Dark charcoal-black snow that still faintly shows the shared snow grain.
+export const OUTER_BLACKISH_SNOW = "#1c2026";
+// Multiplies the terrain vertex colours: dark obsidian/charcoal rock with
+// muted dark-grey snow caps, matching the blackish outer snow.
+const OUTER_BLACKISH_TERRAIN = "#22262e";
 const SNOW_Y = -0.8;        // below the ledge underside (-0.5) and the arena floor (0)
 const FIELD_HALF = 520;     // extends well past anything the camera can see
 
@@ -70,7 +68,7 @@ export function buildOuterTerrain({ mapHalf = 50, ledgeOut = 53.2 } = {}) {
   }
   // Lit, so the shared snow normal map produces the same drifts as inside.
   const snowMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 0, fog: false });
-  snowMat.color.setRGB(...OUTER_BLACKISH_SNOW); // locked blackish tone
+  snowMat.color.set(OUTER_BLACKISH_SNOW); // locked blackish tone (sRGB hex)
   const snow = new THREE.Mesh(snowGeo, snowMat);
   snow.name = "outerSnow";
   snow.position.y = SNOW_Y;
@@ -88,7 +86,7 @@ export function buildOuterTerrain({ mapHalf = 50, ledgeOut = 53.2 } = {}) {
     snowMat.normalMap = pack.normal || null;
     const ns = pack.normalScale ?? 1;
     snowMat.normalScale = new THREE.Vector2(ns, ns);
-    snowMat.color.setRGB(...OUTER_SNOW_TINT);
+    snowMat.color.set(OUTER_BLACKISH_SNOW); // keep the locked blackish tone (sRGB hex)
     snowMat.needsUpdate = true;
   }
 
@@ -256,7 +254,7 @@ export function buildOuterTerrain({ mapHalf = 50, ledgeOut = 53.2 } = {}) {
   geo.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
   geo.computeBoundingSphere();
   const mat = new THREE.MeshBasicMaterial({ vertexColors: true, fog: false });
-  mat.color.setRGB(...OUTER_BLACKISH_TERRAIN); // locked blackish tone
+  mat.color.set(OUTER_BLACKISH_TERRAIN); // locked blackish tone (sRGB hex)
   const terrain = new THREE.Mesh(geo, mat);
   terrain.name = "outerMountains";
   terrain.castShadow = false;
