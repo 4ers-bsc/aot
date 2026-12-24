@@ -1,9 +1,21 @@
 import { MatchSimulation } from "../../shared/sim/engine.js";
-import { TICK_MS, DISCONNECT_GRACE_SEC } from "../../shared/sim/constants.js";
+import { TICK_MS, TICK_DT, DISCONNECT_GRACE_SEC } from "../../shared/sim/constants.js";
 import { assertMaxPlayers } from "../../shared/sim/rooms.js";
 
 const INPUT_MIN_MS = 20;
 const SETTLE_RETRIES = 4;
+const PERSIST_EVERY_TICKS = 20; // ~1s at 20 Hz
+const STORAGE_KEY = "room";
+
+// Supabase returns timestamptz as ISO-8601, normally with an offset. Treat a
+// bare timestamp as UTC so the server clock matches the DB's started_at.
+export function parseStartedAt(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return null;
+  const hasZone = /(Z|[+-]\d{2}(:?\d{2})?)$/i.test(s);
+  const ms = Date.parse(hasZone ? s : `${s.replace(" ", "T")}Z`);
+  return Number.isFinite(ms) ? ms : null;
+}
 
 export class MatchRoom {
   constructor(ctx, env) {
@@ -16,15 +28,74 @@ export class MatchRoom {
     this.settled = false;
     this.settleResult = null;
     this.roster = [];
+    this.startedAtMs = null;
+    this.lastPersistTick = 0;
+    this.ready = null;
+    // Restore a persisted room after a Durable Object restart / eviction.
+    if (ctx?.storage?.get) {
+      this.ready = ctx.blockConcurrencyWhile
+        ? ctx.blockConcurrencyWhile(() => this._restore())
+        : this._restore();
+    }
+  }
+
+  async _restore() {
+    try {
+      const saved = await this.ctx.storage.get(STORAGE_KEY);
+      if (!saved || this.sim) return;
+      this.matchId = saved.matchId;
+      this.sim = MatchSimulation.restore(saved.sim);
+      this.startedAtMs = saved.startedAtMs ?? null;
+      this.settled = !!saved.settled;
+      this.roster = saved.roster || [];
+      // No sockets survive a restart: everyone is disconnected as of the
+      // saved clock, and the normal reconnect grace applies.
+      for (const p of this.sim.players.values()) {
+        if (p.connected) this.sim.disconnect(p.id);
+      }
+      this._syncClock();
+      if (!this.sim.ended || !this.settled) {
+        this._ensureLoop();
+        await this.ctx.storage.setAlarm(Date.now() + 1000).catch(() => {});
+      }
+    } catch (err) {
+      console.error("MatchRoom restore failed", err);
+    }
+  }
+
+  async _persist() {
+    if (!this.sim || !this.ctx?.storage?.put) return;
+    this.lastPersistTick = this.sim.tick;
+    try {
+      await this.ctx.storage.put(STORAGE_KEY, {
+        matchId: this.matchId,
+        sim: this.sim.serialize(),
+        startedAtMs: this.startedAtMs,
+        settled: this.settled,
+        roster: this.roster,
+      });
+    } catch (err) {
+      console.error("MatchRoom persist failed", err);
+    }
+  }
+
+  // The match clock is anchored to matches.started_at (the same anchor the
+  // client countdown uses), not to the first socket connection.
+  _syncClock() {
+    if (!this.sim || this.sim.ended || this.startedAtMs == null) return;
+    const target = (Date.now() - this.startedAtMs) / 1000;
+    if (target > this.sim.elapsed + TICK_DT) this.sim.advanceTo(target);
   }
 
   async fetch(request) {
+    if (this.ready) await this.ready;
     const matchId = request.headers.get("X-Match-Id");
     const userId = request.headers.get("X-User-Id");
     const seat = Number(request.headers.get("X-Seat") || 1);
     const name = request.headers.get("X-Display-Name") || "Fighter";
     const maxPlayers = assertMaxPlayers(request.headers.get("X-Max-Players") || 2);
     const durationSec = Number(request.headers.get("X-Duration-Sec") || 300);
+    const startedAtMs = parseStartedAt(request.headers.get("X-Started-At"));
     try {
       this.roster = JSON.parse(request.headers.get("X-Roster") || "[]");
     } catch (_) {
@@ -33,6 +104,7 @@ export class MatchRoom {
 
     if (!this.sim) {
       this.matchId = matchId;
+      this.startedAtMs = startedAtMs;
       this.sim = new MatchSimulation({
         matchId,
         seed: matchId,
@@ -41,7 +113,12 @@ export class MatchRoom {
       });
       for (const row of this.roster) {
         this.sim.addPlayer({ id: row.user_id, seat: row.seat, name: row.display_name });
+        // Seated players who have not connected yet are "awaiting connection",
+        // not alive-and-connected.
+        if (row.user_id !== userId) this.sim.markAwaitingConnection(row.user_id);
       }
+    } else if (this.startedAtMs == null && startedAtMs != null) {
+      this.startedAtMs = startedAtMs;
     }
 
     const pair = new WebSocketPair();
@@ -54,6 +131,8 @@ export class MatchRoom {
       try { existing.ws.close(4000, "replaced"); } catch (_) {}
     }
 
+    this._syncClock();
+
     const rejoined = this.sim.reconnect(userId);
     if (!this.sim.players.has(userId)) {
       this.sim.addPlayer({ id: userId, seat, name });
@@ -64,12 +143,16 @@ export class MatchRoom {
     this.sessions.set(userId, { ws: server, lastInputAt: 0 });
     this._send(server, { type: "welcome", userId, snapshot: this.sim.snapshot() });
     this._ensureLoop();
+    await this._persist();
 
     server.addEventListener("message", (evt) => this._onMessage(userId, evt.data));
     server.addEventListener("close", () => this._onClose(userId, server));
     server.addEventListener("error", () => this._onClose(userId, server));
 
-    return new Response(null, { status: 101, webSocket: client });
+    const headers = new Headers();
+    const proto = request.headers.get("X-Selected-Protocol");
+    if (proto) headers.set("Sec-WebSocket-Protocol", proto);
+    return new Response(null, { status: 101, webSocket: client, headers });
   }
 
   _ensureLoop() {
@@ -79,23 +162,35 @@ export class MatchRoom {
   }
 
   async alarm() {
-    if (this.sim && !this.sim.ended) this._ensureLoop();
+    if (this.ready) await this.ready;
+    if (this.sim && !this.sim.ended) {
+      this._syncClock();
+      this._ensureLoop();
+    }
     if (this.sim?.ended && !this.settled) await this._settle();
-    if (this.sessions.size > 0 || (this.sim && !this.sim.ended)) {
+    if (this.sessions.size > 0 || (this.sim && !this.sim.ended) || (this.sim?.ended && !this.settled)) {
       await this.ctx.storage.setAlarm(Date.now() + 1000);
     }
   }
 
   _tick() {
     if (!this.sim || this.sim.ended) {
-      if (this.sim?.ended) this._settle().catch(() => {});
+      if (this.sim?.ended && !this.settled) this._settle().catch(() => {});
       return;
     }
-    const snap = this.sim.step();
+    const before = this.sim.tick;
+    this._syncClock();
+    if (!this.sim.ended && this.sim.tick === before) this.sim.step();
+    const snap = this.sim.snapshot();
     const events = this.sim.drainEvents();
     this._broadcast({ type: "snapshot", snapshot: snap });
     for (const ev of events) this._broadcast({ type: "event", event: ev });
-    if (this.sim.ended) this._settle().catch(() => {});
+    if (this.sim.ended) {
+      this._persist().catch(() => {});
+      this._settle().catch(() => {});
+    } else if (this.sim.tick - this.lastPersistTick >= PERSIST_EVERY_TICKS) {
+      this._persist().catch(() => {});
+    }
   }
 
   _onMessage(userId, data) {
@@ -122,6 +217,7 @@ export class MatchRoom {
     if (sess?.ws === ws) {
       this.sessions.delete(userId);
       this.sim?.disconnect(userId);
+      this._persist().catch(() => {});
     }
     if (this.sessions.size === 0 && this.sim?.ended) {
       this._teardown();
@@ -162,6 +258,7 @@ export class MatchRoom {
         const body = await res.json();
         this.settled = true;
         this.settleResult = body;
+        await this._persist();
         this._broadcast({
           type: "match_result",
           winnerId,

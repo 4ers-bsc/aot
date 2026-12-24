@@ -206,6 +206,40 @@ function getParsedTx(rpc: ReturnType<typeof createRpcPool>, sig: string) {
   return rpc.run((c) => c.getParsedTransaction(sig, { commitment: "confirmed", maxSupportedTransactionVersion: 0 }));
 }
 
+// Look up a recorded payout signature on chain WITHOUT conflating an RPC
+// failure with "not found". getParsedTransaction resolves to null only when the
+// node definitively has no such transaction; any thrown error (timeout, 429,
+// node lag on every endpoint) is reported as "unknown" so the caller refuses to
+// clear the payout slot instead of re-sending and possibly double-paying.
+async function lookupRecordedTx(
+  rpc: ReturnType<typeof createRpcPool>, sig: string,
+): Promise<{ state: "confirmed" | "failed" | "not_found" | "unknown"; parsed?: any }> {
+  let parsed: any;
+  try {
+    parsed = await getParsedTx(rpc, sig);
+  } catch (err) {
+    console.error("payout reconcile: getTransaction failed", sig, err);
+    return { state: "unknown" };
+  }
+  if (parsed && !parsed.meta?.err) return { state: "confirmed", parsed };
+  if (parsed && parsed.meta?.err) return { state: "failed", parsed };
+  // Not in the parsed-tx view: cross-check signature status (with history)
+  // before believing it never landed.
+  try {
+    const st = await rpc.run((c) => c.getSignatureStatuses([sig], { searchTransactionHistory: true }));
+    const s = st?.value?.[0];
+    if (s) {
+      if (s.err) return { state: "failed" };
+      if (s.confirmationStatus === "confirmed" || s.confirmationStatus === "finalized") return { state: "confirmed" };
+      return { state: "unknown" }; // seen but not yet confirmed — may still land
+    }
+  } catch (err) {
+    console.error("payout reconcile: getSignatureStatuses failed", sig, err);
+    return { state: "unknown" };
+  }
+  return { state: "not_found" };
+}
+
 // payoutWinner — pay the recorded winner of a finished match from escrow.
 // `admin` must be a SERVICE-ROLE client. Throws Error(<reason>) on any failure.
 // Slot reservation + rollback mirror f10treasurer so a failed send never strands
@@ -294,11 +328,23 @@ async function payoutWinner(admin: any, matchId: string) {
   // and resend; not-found ⇒ only resend if the recorded blockhash has EXPIRED
   // (an expired tx can never land), else refuse so a same-match re-send can't
   // double-pay.
+  // Ledger row exists ⇒ already paid. Never re-send.
+  {
+    const { data: ledgerRow, error: ledgerLookupErr } = await admin
+      .from("payouts").select("payout_tx").eq("match_id", matchId).maybeSingle();
+    if (ledgerLookupErr) throw new Error("Could not check the payout ledger — try again shortly");
+    if (ledgerRow?.payout_tx) {
+      const amt0 = (BigInt(players.length) * entryFeeRaw * BigInt(winnerShareBps)) / BigInt(10000);
+      return { payout_tx: ledgerRow.payout_tx, winner_amount: amt0.toString(), num_players: players.length, decimals, confirmed: true };
+    }
+  }
+
   const recordedTx = String(matchRow.payout_tx ?? "");
   if (recordedTx && recordedTx !== "pending") {
     const winnerAmountRaw0 = (BigInt(players.length) * entryFeeRaw * BigInt(winnerShareBps)) / BigInt(10000);
-    const parsed = await getParsedTx(rpc, recordedTx).catch(() => null);
-    if (parsed && !parsed.meta?.err) {
+    const lookup = await lookupRecordedTx(rpc, recordedTx);
+    const parsed = lookup.state === "confirmed" ? (lookup.parsed ?? { meta: {} }) : null;
+    if (lookup.state === "confirmed") {
       const { error: ledgerErr } = await admin.from("payouts").upsert({
         match_id: matchId, winner_user_id: winnerId, payout_tx: recordedTx,
         amount_raw: winnerAmountRaw0.toString(), decimals, num_players: players.length,
@@ -306,9 +352,12 @@ async function payoutWinner(admin: any, matchId: string) {
       if (ledgerErr) console.error("[f10admin payout] payouts upsert (reconcile) failed (non-fatal):", ledgerErr);
       return { payout_tx: recordedTx, winner_amount: winnerAmountRaw0.toString(), num_players: players.length, decimals, confirmed: true };
     }
-    if (parsed && parsed.meta?.err) {
+    if (lookup.state === "failed") {
       await admin.from("matches").update({ payout_tx: null, payout_blockhash: null, payout_claimed_at: null })
         .eq("id", matchId).eq("payout_tx", recordedTx);
+    } else if (lookup.state === "unknown") {
+      // RPC trouble: cannot prove the recorded tx is absent. Never clear.
+      throw new Error(`Could not verify the recorded payout (${recordedTx}) on-chain right now. Try again shortly.`);
     } else {
       const recordedBlockhash = matchRow.payout_blockhash as string | null;
       const stillValid = recordedBlockhash
@@ -526,9 +575,13 @@ Deno.serve(async (req: Request) => {
     }
     let isAdmin = adminIds.has(user.id);
     if (!isAdmin && adminWallets.size > 0) {
-      const { data: prof } = await admin
-        .from("profiles").select("wallet_address").eq("user_id", user.id).maybeSingle();
-      if (prof?.wallet_address && adminWallets.has(norm(prof.wallet_address))) isAdmin = true;
+      // Match against the wallet(s) the user actually SIGNED IN with
+      // (auth.identities via login_wallets_of), never profiles.wallet_address,
+      // which players could rewrite before the profile write guard. Fails
+      // closed if the lookup is unavailable.
+      const { data: loginWallets, error: lwErr } = await admin.rpc("login_wallets_of", { p_user_id: user.id });
+      if (lwErr) console.error("f10admin: login_wallets_of unavailable (apply 20261224_review_fixes.sql)", lwErr);
+      if (!lwErr && Array.isArray(loginWallets) && loginWallets.some((w: string) => adminWallets.has(norm(w)))) isAdmin = true;
     }
     if (!isAdmin) {
       console.error("f10admin: rejected non-admin", { user: user.id });

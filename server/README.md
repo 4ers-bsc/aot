@@ -37,3 +37,20 @@ Supabase. Demo mode never talks to this server.
 npm test
 npx wrangler dev
 ```
+
+## Review fixes (2026-12-24)
+
+- Rooms only accept sockets for `active` matches (`waiting` lobbies get 409).
+- Seated players who have not connected count as disconnected from
+  `started_at`; after the 15 s grace they are eliminated and cannot win.
+- The match clock is anchored to `matches.started_at`.
+- Room state is persisted to Durable Object storage (about once a second, on
+  connect/disconnect/end) and restored after a restart.
+- Browser clients send the session token as the `token.<jwt>` WebSocket
+  subprotocol instead of `?token=`. The Worker still accepts `?token=` for
+  older cached clients; set the `ALLOW_QUERY_TOKEN` variable to `false` to
+  turn that off once the new client is live.
+- Deploy this Worker **before** the new Vercel client: the new client only
+  uses the subprotocol, and the old Worker does not echo it back.
+- Also apply `supabase/migrations/20261223_authoritative_match_and_room_caps.sql`
+  if not already applied (it creates `settle_authoritative_match`).

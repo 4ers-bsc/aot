@@ -13,8 +13,14 @@ function wsUrl(base, matchId, token) {
   if (u.protocol === "https:") u.protocol = "wss:";
   if (u.protocol === "http:") u.protocol = "ws:";
   u.pathname = `/room/${matchId}`;
-  u.searchParams.set("token", token);
+  // The session token travels in the WebSocket subprotocol, not the URL, so it
+  // is not written to request logs.
   return u.toString();
+}
+
+// Subprotocol values must be RFC 6455 tokens; JWTs (base64url + dots) qualify.
+export function tokenProtocol(token) {
+  return `token.${token}`;
 }
 
 export function createRoomClient({ url, matchId, getToken, onSnapshot, onEvent, onMatchResult, onStatus }) {
@@ -58,7 +64,7 @@ export function createRoomClient({ url, matchId, getToken, onSnapshot, onEvent, 
     }
     emitStatus("connecting");
     try {
-      ws = new WebSocket(wsUrl(url, matchId, token));
+      ws = new WebSocket(wsUrl(url, matchId, token), [tokenProtocol(token)]);
     } catch (err) {
       scheduleReconnect();
       return;

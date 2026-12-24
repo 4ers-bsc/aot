@@ -1,7 +1,26 @@
 -- ============================================================================
 -- THE GULAG — FRESH SETUP (run this on a clean Supabase project)
 -- Drop everything first, then rebuild with all fixes applied.
+--
+-- !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!! WARNING !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+-- THIS SCRIPT DROPS EVERY GAME TABLE (profiles, matches, match_players,
+-- consumed_deposits, payouts, ...). Running it on a live database DESTROYS
+-- all player, match, deposit and payout data. Never run it on production.
+-- For an existing database apply the files in supabase/migrations/ instead.
+--
+-- Guard: the script refuses to run unless the session explicitly opts in:
+--     psql "$DB_URL" -c "set gulag.allow_fresh_setup = 'yes'" -f supabase/fresh_setup.sql
+--   or run  set gulag.allow_fresh_setup = 'yes';  first, on a NEW project only.
+-- !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 -- ============================================================================
+
+do $$
+begin
+  if coalesce(current_setting('gulag.allow_fresh_setup', true), '') <> 'yes' then
+    raise exception 'fresh_setup.sql drops every game table and is for NEW projects only. Set gulag.allow_fresh_setup = ''yes'' in this session to run it. Use supabase/migrations/ for an existing database.';
+  end if;
+end
+$$;
 
 -- ---------------------------------------------------------------------------
 -- 0. Teardown
@@ -762,7 +781,7 @@ begin
     values (p_deposit_tx, v_uid, v_match_id);
 
     update public.matches
-    set pot_tokens = pot_tokens + c_entry_fee
+    set pot_tokens = pot_tokens + coalesce(entry_fee_tokens, c_entry_fee)
     where id = v_match_id;
 
     -- Activate once every seat is filled. Use the player count, not the seat
@@ -798,7 +817,7 @@ begin
   values (p_deposit_tx, v_uid, v_match_id);
 
   update public.matches
-  set pot_tokens = pot_tokens + c_entry_fee
+  set pot_tokens = pot_tokens + coalesce(entry_fee_tokens, c_entry_fee)
   where id = v_match_id;
 
   return jsonb_build_object(
@@ -1814,6 +1833,9 @@ using (public.is_match_member(match_id));
 -- ---------------------------------------------------------------------------
 -- 12. Grants
 -- ---------------------------------------------------------------------------
+-- Revoke first: Supabase grants anon/authenticated ALL on new tables by default,
+-- and the column grant alone would not narrow that table-wide UPDATE.
+revoke all on public.profiles from anon, authenticated;
 grant select, update(display_name, skin_id) on public.profiles to authenticated;
 grant select on public.matches      to authenticated;
 grant select on public.match_players to authenticated;
@@ -1830,7 +1852,10 @@ grant execute on function public.sync_my_profile(text)                 to authen
 -- the column default all run as the function/table owner).
 revoke all on function public.generate_unique_username() from public, anon, authenticated;
 grant execute on function public.generate_unique_username() to service_role;
-grant execute on function public.enforce_rate_limit(text, int, interval) to authenticated, service_role;
+-- Not granted to authenticated: callers could pass their own limits/window.
+-- f10join and internal SECURITY DEFINER functions call it as service role/owner.
+revoke execute on function public.enforce_rate_limit(text, int, interval) from public, anon, authenticated;
+grant execute on function public.enforce_rate_limit(text, int, interval) to service_role;
 grant execute on function public.report_integrity_signal(uuid, text, jsonb) to authenticated;
 grant execute on function public.is_banned(uuid)              to authenticated, service_role;
 grant execute on function public.ban_user(uuid, text)         to service_role;
@@ -2390,7 +2415,7 @@ begin
     values (v_deposit_tx, v_uid, v_match_id);
 
     update public.matches
-    set pot_tokens = pot_tokens + c_entry_fee
+    set pot_tokens = pot_tokens + coalesce(entry_fee_tokens, c_entry_fee)
     where id = v_match_id;
 
     select count(*) into v_count from public.match_players where match_id = v_match_id;
@@ -2435,7 +2460,7 @@ begin
   values (v_deposit_tx, v_uid, v_match_id);
 
   update public.matches
-  set pot_tokens = pot_tokens + c_entry_fee
+  set pot_tokens = pot_tokens + coalesce(entry_fee_tokens, c_entry_fee)
   where id = v_match_id;
 
   return jsonb_build_object(
@@ -2827,7 +2852,7 @@ begin
     values (v_deposit_tx, v_uid, v_match_id);
 
     update public.matches
-    set pot_tokens = pot_tokens + c_entry_fee
+    set pot_tokens = pot_tokens + coalesce(entry_fee_tokens, c_entry_fee)
     where id = v_match_id;
 
     select count(*) into v_count from public.match_players where match_id = v_match_id;
@@ -2876,7 +2901,7 @@ begin
   values (v_deposit_tx, v_uid, v_match_id);
 
   update public.matches
-  set pot_tokens = pot_tokens + c_entry_fee
+  set pot_tokens = pot_tokens + coalesce(entry_fee_tokens, c_entry_fee)
   where id = v_match_id;
 
   return jsonb_build_object(
@@ -3087,7 +3112,7 @@ begin
     values (v_deposit_tx, v_uid, v_match_id);
 
     update public.matches
-    set pot_tokens = pot_tokens + c_entry_fee
+    set pot_tokens = pot_tokens + coalesce(entry_fee_tokens, c_entry_fee)
     where id = v_match_id;
 
     select count(*) into v_count from public.match_players where match_id = v_match_id;
@@ -3144,7 +3169,7 @@ begin
   values (v_deposit_tx, v_uid, v_match_id);
 
   update public.matches
-  set pot_tokens = pot_tokens + c_entry_fee
+  set pot_tokens = pot_tokens + coalesce(entry_fee_tokens, c_entry_fee)
   where id = v_match_id;
 
   return jsonb_build_object(
@@ -3664,3 +3689,237 @@ begin
   end if;
 end
 $$;
+
+-- ---------------------------------------------------------------------------
+-- 21. Review fixes (mirrors migrations/20261224_review_fixes.sql) and the
+--     authoritative settlement RPC (mirrors 20261223_authoritative_match_and_room_caps.sql,
+--     which fresh_setup.sql previously did not include).
+-- ---------------------------------------------------------------------------
+create or replace function public.login_wallets_of(p_user_id uuid)
+returns text[]
+language sql
+stable
+security definer
+set search_path = public, auth
+as $$
+  select coalesce(array_agg(distinct regexp_replace(trim(provider_id), '^.*:', '')), '{}')
+  from auth.identities
+  where user_id = p_user_id
+    and provider_id is not null;
+$$;
+revoke all on function public.login_wallets_of(uuid) from public, anon, authenticated;
+grant execute on function public.login_wallets_of(uuid) to service_role;
+
+
+create or replace function public.profiles_guard_client_update()
+returns trigger
+language plpgsql
+set search_path = public
+as $$
+begin
+  if current_user in ('authenticated', 'anon') then
+    if (to_jsonb(new) - 'display_name' - 'skin_id') is distinct from (to_jsonb(old) - 'display_name' - 'skin_id') then
+      raise exception 'profile_read_only: only display_name and skin_id may be changed';
+    end if;
+  end if;
+  return new;
+end;
+$$;
+drop trigger if exists trg_profiles_guard_client_update on public.profiles;
+create trigger trg_profiles_guard_client_update
+  before update on public.profiles
+  for each row execute function public.profiles_guard_client_update();
+
+
+create or replace function public.admin_is_protected_table(p_table text)
+returns boolean language sql immutable set search_path = public as $$
+  select p_table in (
+    'pvp_config', 'match_config', 'maintain', 'escrow_payout_lock',
+    'consumed_deposits', 'payouts', 'payout_jobs', 'matches', 'match_players'
+  );
+$$;
+revoke all on function public.admin_is_protected_table(text) from public, anon, authenticated;
+grant execute on function public.admin_is_protected_table(text) to service_role;
+
+
+create or replace function public.leave_my_matches()
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid         uuid := auth.uid();
+  r             record;
+  v_remaining   integer;
+  v_had_deposit boolean;
+  c_entry_fee   constant bigint := 10000;
+begin
+  if v_uid is null then
+    raise exception 'not_authenticated';
+  end if;
+
+  for r in
+    select m.id, m.status, m.entry_fee_tokens
+    from public.matches m
+    join public.match_players mp on mp.match_id = m.id
+    where mp.user_id = v_uid and m.status in ('waiting', 'active')
+  loop
+    if r.status = 'waiting' then
+      select (deposit_tx is not null) into v_had_deposit
+      from public.match_players
+      where match_id = r.id and user_id = v_uid;
+
+      delete from public.match_players where match_id = r.id and user_id = v_uid;
+
+      if v_had_deposit then
+        update public.matches
+        set pot_tokens = greatest(0, pot_tokens - coalesce(r.entry_fee_tokens, c_entry_fee))
+        where id = r.id;
+      end if;
+
+      select count(*) into v_remaining from public.match_players where match_id = r.id;
+      if v_remaining = 0 then
+        update public.matches set status = 'finished', ended_at = timezone('utc', now()) where id = r.id;
+      end if;
+    end if;
+  end loop;
+end;
+$$;
+
+
+create or replace function public.settle_authoritative_match(
+  p_match_id uuid,
+  p_winner_id uuid,
+  p_summary jsonb default '{}'::jsonb
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_role     text;
+  v_status   text;
+  v_winner   uuid;
+  v_players  int;
+  v_fee      int;
+  v_share    int;
+  v_pot      bigint;
+  v_prize    bigint;
+  v_ended    timestamptz;
+begin
+  v_role := coalesce(auth.role(), current_setting('request.jwt.claim.role', true), '');
+  if v_role <> '' and v_role <> 'service_role' then
+    raise exception 'settle_authoritative_match: service_role only';
+  end if;
+
+  select status, winner_user_id, ended_at,
+         coalesce(entry_fee_tokens, 10000),
+         coalesce(winner_share_bps, 9000)
+    into v_status, v_winner, v_ended, v_fee, v_share
+  from public.matches
+  where id = p_match_id
+  for update;
+
+  if v_status is null then
+    raise exception 'match_not_found';
+  end if;
+
+  select count(*) into v_players from public.match_players where match_id = p_match_id;
+  v_pot := v_fee::bigint * v_players::bigint;
+  -- Same integer math f10treasurer uses: pot * winner_share_bps / 10000.
+  -- Token decimals are resolved live by the treasurer from the mint (Pump.fun
+  -- $GULAG uses 6); this RPC records whole-token prize math only.
+  v_prize := (v_pot * v_share::bigint) / 10000;
+
+  if v_status = 'finished' or exists (select 1 from public.payouts where match_id = p_match_id) then
+    return jsonb_build_object(
+      'ok', true,
+      'idempotent', true,
+      'match_id', p_match_id,
+      'status', v_status,
+      'winner_user_id', v_winner,
+      'prize_tokens', v_prize,
+      'pot_tokens', v_pot
+    );
+  end if;
+
+  if v_status <> 'active' then
+    raise exception 'match_not_active';
+  end if;
+
+  if p_winner_id is null or not exists (
+    select 1 from public.match_players
+    where match_id = p_match_id and user_id = p_winner_id
+  ) then
+    raise exception 'winner_not_in_match';
+  end if;
+
+  update public.matches
+  set status = 'finished',
+      winner_user_id = p_winner_id,
+      shadow_winner = p_winner_id,
+      ended_at = timezone('utc', now()),
+      shadow_meta = coalesce(p_summary, '{}'::jsonb) || jsonb_build_object(
+        'source', 'authoritative',
+        'prize_tokens', v_prize,
+        'pot_tokens', v_pot,
+        'player_count', v_players
+      )
+  where id = p_match_id;
+
+  perform public.apply_match_result(p_match_id, p_winner_id);
+
+  return jsonb_build_object(
+    'ok', true,
+    'idempotent', false,
+    'match_id', p_match_id,
+    'status', 'finished',
+    'winner_user_id', p_winner_id,
+    'prize_tokens', v_prize,
+    'pot_tokens', v_pot
+  );
+end;
+$$;
+
+revoke all on function public.settle_authoritative_match(uuid, uuid, jsonb) from public, anon, authenticated;
+grant execute on function public.settle_authoritative_match(uuid, uuid, jsonb) to service_role;
+
+
+-- Service-role variant keyed by explicit user id, so f10join can throttle
+-- without letting players call the limiter themselves.
+create or replace function public.enforce_rate_limit_for(
+  p_user_id uuid,
+  p_action  text,
+  p_max     int,
+  p_window  interval
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_count int;
+begin
+  if p_user_id is null then
+    raise exception 'not_authenticated';
+  end if;
+
+  insert into public.rate_limits as rl (user_id, action, window_start, count)
+  values (p_user_id, p_action, now(), 1)
+  on conflict (user_id, action) do update
+    set count = case when rl.window_start < now() - p_window then 1
+                     else rl.count + 1 end,
+        window_start = case when rl.window_start < now() - p_window then now()
+                            else rl.window_start end
+  returning count into v_count;
+
+  if v_count > p_max then
+    raise exception 'rate_limited: too many % requests', p_action;
+  end if;
+end;
+$$;
+revoke all on function public.enforce_rate_limit_for(uuid, text, int, interval) from public, anon, authenticated;
+grant execute on function public.enforce_rate_limit_for(uuid, text, int, interval) to service_role;
