@@ -20,8 +20,11 @@ export const html = `
         <div class="divider"></div>
         <div class="section">RULES</div>
         <div class="row"><span>Loadout</span><span class="k">everyone carries all 4 weapons — same HP &amp; stats</span></div>
+        <div class="row"><span>Fair fight</span><span class="k">no pay-to-win · the match server decides hits and the winner</span></div>
         <div class="row"><span>Win</span><span class="k">last one standing · winner takes 90% of the pot</span></div>
         <div class="row"><span>Protocol fee</span><span class="k">10% of the pot funds the arena</span></div>
+        <div class="row"><span>Disconnect</span><span class="k">reconnect within 15s or you are eliminated</span></div>
+        <div class="row"><span>Leave</span><span class="k">forfeits the fight · your entry stays in the pot</span></div>
         <div class="divider"></div>
         <div class="section">MODES</div>
         <div class="row"><span>Demo Match</span><span class="k">vs the computer</span></div>
@@ -30,7 +33,7 @@ export const html = `
         <div class="section">MATCH TIMER</div>
         <div class="row"><span>2 players</span><span class="k">5 minutes</span></div>
         <div class="row"><span>5 players</span><span class="k">7 minutes</span></div>
-        <div class="row"><span>Time runs out</span><span class="k">highest HP survivor wins</span></div>
+        <div class="row"><span>Time runs out</span><span class="k">highest HP survivor wins · ties go to damage dealt</span></div>
         <div class="divider"></div>
         <div class="section">MAP HAZARDS</div>
         <div class="row"><span>Trees &amp; snow mountains</span><span class="k">block movement &amp; deflect attacks</span></div>

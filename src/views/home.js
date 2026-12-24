@@ -153,8 +153,8 @@ export const html = `
       <article class="ch" data-ch="5">
         <div class="ch-copy">
           <div class="ch-kicker"><span class="ch-num">VI</span><span class="ch-rule"></span><span>THE RULES</span></div>
-          <h2 class="ch-title"><span class="ch-line" style="--k:0"><span>The house can’t cheat.</span></span><span class="ch-line" style="--k:1"><span><em>Neither can they.</em></span></span></h2>
-          <p class="ch-sub">Verified entry. Server-decided results. Cheaters forfeit their stake.</p>
+          <h2 class="ch-title"><span class="ch-line" style="--k:0"><span>Zero edge for anyone. Zero pay-to-win.</span></span><span class="ch-line" style="--k:1"><span><em>Show up, enjoy the fight, earn the pot.</em></span></span></h2>
+          <p class="ch-sub">Verified entry. The match server decides every hit. Last fighter standing takes the pot.</p>
         </div>
         <div class="ch-aside">
           <div class="ch-actions"><button class="home-btn home-btn-secondary" id="secWhitepaperBtn" type="button">READ THE WHITEPAPER</button></div>
