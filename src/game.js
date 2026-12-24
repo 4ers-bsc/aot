@@ -649,7 +649,6 @@ export function createArenaGame(options) {
       return new THREE.CanvasTexture(c);
     };
     const redGlowTex = glowTex("255,64,52");
-    const amberGlowTex = glowTex("255,176,72");
     const beaconGlows = [];
     const addBeacon = (x, z, phase) => {
       const lamp = new THREE.Mesh(beaconGeo, beaconMat);
@@ -661,7 +660,7 @@ export function createArenaGame(options) {
         depthWrite: false, opacity: 0.88,
       }));
       glow.position.set(x, FENCE_H + 0.28, z);
-      glow.scale.set(5.4, 5.4, 1);
+      glow.scale.set(2.8, 2.8, 1);
       rampart.add(glow);
       fenceLightObjs.push(glow);
       beaconGlows.push({ sprite: glow, phase });
@@ -683,36 +682,84 @@ export function createArenaGame(options) {
       }
     });
     [[-MAP_HALF, 0], [MAP_HALF, 0], [0, -MAP_HALF], [0, MAP_HALF]].forEach(([x, z]) => {
-      const rim = new THREE.PointLight(0xff2a22, LOW_QUALITY ? 0.55 : 0.85, 34, 1.45);
+      const rim = new THREE.PointLight(0xff2a22, LOW_QUALITY ? 0.35 : 0.55, 18, 2);
       rim.position.set(x, FENCE_H + 0.4, z);
       rampart.add(rim);
       fenceLightObjs.push(rim);
     });
 
-    const housingMat = new THREE.MeshStandardMaterial({ color: 0x2a2418, roughness: 0.55, metalness: 0.4 });
+    const housingMat = new THREE.MeshStandardMaterial({ color: 0x1c1a18, roughness: 0.72, metalness: 0.38 });
     const bulbMat = new THREE.MeshStandardMaterial({
-      color: 0xffc56a, emissive: 0xff9a28, emissiveIntensity: 1.9, roughness: 0.35, metalness: 0.18,
+      color: 0xffc56a, emissive: 0xffb040, emissiveIntensity: 2.1, roughness: 0.28, metalness: 0.08,
     });
-    const housingGeo = new THREE.BoxGeometry(0.38, 0.22, 0.18);
-    const bulbGeo = new THREE.BoxGeometry(0.2, 0.1, 0.1);
+    const hoodGeo = new THREE.BoxGeometry(1.55, 0.1, 0.34);
+    const cheekGeo = new THREE.BoxGeometry(0.08, 0.16, 0.34);
+    const stripGeo = new THREE.BoxGeometry(1.38, 0.045, 0.16);
+    const softGlowTex = (() => {
+      const c = document.createElement("canvas");
+      c.width = c.height = 256;
+      const g = c.getContext("2d");
+      const rad = g.createRadialGradient(128, 128, 2, 128, 128, 126);
+      rad.addColorStop(0, "rgba(255,206,118,0.82)");
+      rad.addColorStop(0.18, "rgba(255,176,72,0.4)");
+      rad.addColorStop(0.42, "rgba(255,148,52,0.16)");
+      rad.addColorStop(0.7, "rgba(255,128,40,0.05)");
+      rad.addColorStop(1, "rgba(255,120,32,0)");
+      g.fillStyle = rad;
+      g.fillRect(0, 0, 256, 256);
+      const tex = new THREE.CanvasTexture(c);
+      tex.needsUpdate = true;
+      return tex;
+    })();
+    const washMat = new THREE.MeshBasicMaterial({
+      map: softGlowTex, transparent: true, blending: THREE.AdditiveBlending,
+      depthWrite: false, opacity: 0.62, side: THREE.DoubleSide,
+      polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
+    });
+    const poolMat = new THREE.MeshBasicMaterial({
+      map: softGlowTex, transparent: true, blending: THREE.AdditiveBlending,
+      depthWrite: false, opacity: 0.48, side: THREE.DoubleSide,
+      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+    });
     const placeSconce = (x, z, ix, iz) => {
-      const housing = new THREE.Mesh(housingGeo, housingMat);
-      housing.position.set(x + ix * 0.16, 1.52, z + iz * 0.16);
-      housing.rotation.y = Math.atan2(ix, iz);
-      rampart.add(housing);
-      wallLightObjs.push(housing);
-      const bulb = new THREE.Mesh(bulbGeo, bulbMat);
-      bulb.position.set(x + ix * 0.3, 1.46, z + iz * 0.3);
-      rampart.add(bulb);
-      wallLightObjs.push(bulb);
-      const glow = new THREE.Sprite(new THREE.SpriteMaterial({
-        map: amberGlowTex, transparent: true, blending: THREE.AdditiveBlending,
-        depthWrite: false, opacity: 0.82,
-      }));
-      glow.position.set(x + ix * 0.55, 1.2, z + iz * 0.55);
-      glow.scale.set(7.8, 6.2, 1);
-      rampart.add(glow);
-      wallLightObjs.push(glow);
+      const yaw = Math.atan2(ix, iz);
+      const mountX = x + ix * 0.08;
+      const mountZ = z + iz * 0.08;
+      const hood = new THREE.Mesh(hoodGeo, housingMat);
+      hood.position.set(mountX, 1.62, mountZ);
+      hood.rotation.y = yaw;
+      rampart.add(hood);
+      wallLightObjs.push(hood);
+      [-0.74, 0.74].forEach((side) => {
+        const cheek = new THREE.Mesh(cheekGeo, housingMat);
+        const alongX = iz !== 0 ? side : 0;
+        const alongZ = ix !== 0 ? side : 0;
+        cheek.position.set(mountX + alongX, 1.52, mountZ + alongZ);
+        cheek.rotation.y = yaw;
+        rampart.add(cheek);
+        wallLightObjs.push(cheek);
+      });
+      const strip = new THREE.Mesh(stripGeo, bulbMat);
+      strip.position.set(mountX + ix * 0.04, 1.52, mountZ + iz * 0.04);
+      strip.rotation.y = yaw;
+      rampart.add(strip);
+      wallLightObjs.push(strip);
+
+      // Soft radial wash on the wall, kept above the snow so the plane never
+      // slices the ground into a hard diagonal seam.
+      const wash = new THREE.Mesh(new THREE.CircleGeometry(2.35, 40), washMat);
+      wash.position.set(x + ix * 0.08, 1.42, z + iz * 0.08);
+      wash.rotation.y = yaw;
+      rampart.add(wash);
+      wallLightObjs.push(wash);
+
+      // Flat circular snow pool. Rotate only around X so the disc stays on the
+      // ground; a later Z spin would tilt it through the snow and clip.
+      const pool = new THREE.Mesh(new THREE.CircleGeometry(4.6, 48), poolMat);
+      pool.rotation.x = -Math.PI / 2;
+      pool.position.set(x + ix * 2.7, 0.038, z + iz * 2.7);
+      rampart.add(pool);
+      wallLightObjs.push(pool);
     };
     for (let t = -MAP_HALF + 10; t <= MAP_HALF - 10; t += 16) {
       placeSconce(t, -MAP_HALF, 0, 1);
@@ -747,11 +794,7 @@ export function createArenaGame(options) {
       slab(T_W - 0.6, 0.7, T_W - 0.6, goldMat, x, H + 5.0, z);     // lantern cap
       slab(0.5, 1.5, 0.5, goldMat, x, H + 6.0, z);                 // finial spike
       const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: goldGlowTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.95 }));
-      glow.position.set(x, H + 3.5, z); glow.scale.set(16, 16, 1); rampart.add(glow);
-      const towerLight = new THREE.PointLight(0xffc56a, LOW_QUALITY ? 0.7 : 1.15, 36, 1.45);
-      towerLight.position.set(x, H + 3.4, z);
-      rampart.add(towerLight);
-      wallLightObjs.push(towerLight);
+      glow.position.set(x, H + 3.5, z); glow.scale.set(10, 10, 1); rampart.add(glow);
     });
 
     // -- Hanging cloth banners above the two far walls (they replaced the old
@@ -862,33 +905,51 @@ export function createArenaGame(options) {
     const lightBanner = (grp, wall, w, h) => {
       const inward = wall === "north" ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(1, 0, 0);
       const origin = grp.position.clone();
-      const lampPos = origin.clone().addScaledVector(inward, 0.85);
-      lampPos.y = origin.y + h / 2 + 0.85;
+      const lampPos = origin.clone().addScaledVector(inward, 0.22);
+      lampPos.y = origin.y + h / 2 + 0.72;
+      const yaw = wall === "north" ? 0 : Math.PI / 2;
 
-      const housing = new THREE.Mesh(housingGeo, housingMat);
-      housing.position.copy(lampPos);
-      housing.rotation.y = wall === "north" ? 0 : Math.PI / 2;
-      rampart.add(housing);
-      wallLightObjs.push(housing);
+      const hood = new THREE.Mesh(hoodGeo, housingMat);
+      hood.position.copy(lampPos);
+      hood.rotation.y = yaw;
+      rampart.add(hood);
+      wallLightObjs.push(hood);
 
-      const bulb = new THREE.Mesh(bulbGeo, bulbMat);
-      bulb.position.copy(lampPos).addScaledVector(inward, 0.16);
-      rampart.add(bulb);
-      wallLightObjs.push(bulb);
+      [-0.74, 0.74].forEach((side) => {
+        const cheek = new THREE.Mesh(cheekGeo, housingMat);
+        cheek.position.copy(lampPos);
+        cheek.position.y -= 0.1;
+        if (wall === "north") cheek.position.x += side;
+        else cheek.position.z += side;
+        cheek.rotation.y = yaw;
+        rampart.add(cheek);
+        wallLightObjs.push(cheek);
+      });
 
-      const glow = new THREE.Sprite(new THREE.SpriteMaterial({
-        map: amberGlowTex, transparent: true, blending: THREE.AdditiveBlending,
-        depthWrite: false, opacity: 0.86,
-      }));
-      glow.position.copy(lampPos).addScaledVector(inward, 0.35);
-      glow.scale.set(8.4, 6.6, 1);
-      rampart.add(glow);
-      wallLightObjs.push(glow);
+      const strip = new THREE.Mesh(stripGeo, bulbMat);
+      strip.position.copy(lampPos).addScaledVector(inward, 0.04);
+      strip.position.y -= 0.1;
+      strip.rotation.y = yaw;
+      rampart.add(strip);
+      wallLightObjs.push(strip);
 
-      const wash = new THREE.PointLight(0xffb15a, LOW_QUALITY ? 1.15 : 1.7, 34, 1.4);
-      wash.position.copy(lampPos).addScaledVector(inward, 0.55);
+      const wash = new THREE.Mesh(new THREE.CircleGeometry(Math.max(2.8, w * 0.28), 40), washMat);
+      wash.position.copy(origin).addScaledVector(inward, 0.2);
+      wash.rotation.y = yaw;
       rampart.add(wash);
       wallLightObjs.push(wash);
+
+      const pool = new THREE.Mesh(new THREE.CircleGeometry(5.2, 48), poolMat);
+      pool.rotation.x = -Math.PI / 2;
+      pool.position.copy(origin).addScaledVector(inward, 3.1);
+      pool.position.y = 0.038;
+      rampart.add(pool);
+      wallLightObjs.push(pool);
+
+      const light = new THREE.PointLight(0xffb15a, LOW_QUALITY ? 1.05 : 1.55, 34, 1.4);
+      light.position.copy(lampPos).addScaledVector(inward, 0.7);
+      rampart.add(light);
+      wallLightObjs.push(light);
     };
 
     // Content painters (drawn on top of the cloth ground) --------------------
@@ -928,50 +989,6 @@ export function createArenaGame(options) {
 
     scene.add(rampart);
   }
-
-  // -- Pixelated GULAG ground decals (black pixel squares, random) --------
-  const gulagGroups = [];
-  function makeGulagDecal() {
-    gulagGroups.forEach((g) => {
-      scene.remove(g);
-      disposeObject3D(g);
-    });
-    gulagGroups.length = 0;
-    const CW = 512, CH = 96;
-    const dc = document.createElement("canvas");
-    dc.width = CW; dc.height = CH;
-    const dctx = dc.getContext("2d");
-    dctx.imageSmoothingEnabled = true;
-    dctx.clearRect(0, 0, CW, CH);
-    dctx.fillStyle = "rgba(196, 214, 232, 0.78)";
-    dctx.font = `bold ${Math.round(CH * 0.62)}px monospace`;
-    dctx.textAlign = "center";
-    dctx.textBaseline = "middle";
-    dctx.fillText("THE GULAG", CW / 2, CH / 2);
-    dctx.filter = "blur(1.4px)";
-    dctx.drawImage(dc, 0, 0);
-    dctx.filter = "none";
-    const tex = new THREE.CanvasTexture(dc);
-    tex.magFilter = THREE.LinearFilter;
-    tex.minFilter = THREE.LinearFilter;
-    const mesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(40 * PROP_SCALE, 7.2 * PROP_SCALE),
-      new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, opacity: 0.28 })
-    );
-    mesh.rotation.x = -Math.PI / 2;
-    const safe = MAP_HALF - 22;
-    const grp = new THREE.Group();
-    grp.position.set(
-      (Math.random() - 0.5) * 2 * safe,
-      0.04,
-      (Math.random() - 0.5) * 2 * safe
-    );
-    grp.rotation.y = Math.floor(Math.random() * 4) * (Math.PI / 2);
-    grp.add(mesh);
-    scene.add(grp);
-    gulagGroups.push(grp);
-  }
-
 
   // -- Snow -----------------------------------------------------------------
   const SNOW_COUNT = 1400, SNOW_AREA = 48, SNOW_TOP = 30;
@@ -3962,7 +3979,6 @@ export function createArenaGame(options) {
     renderer.setClearColor(theme.bg, 1);
     scene.background = skyTex;
     applyFog();
-    if (name === "game") makeGulagDecal();
     applySnowStyle();
     if ("game" !== currentMapVariant) {
       currentMapVariant = "game";
@@ -3978,11 +3994,10 @@ export function createArenaGame(options) {
   }
 
   // Home / lobby background: dress the idle arena with the full map — river,
-  // trees, snow peaks, corner towers — plus the GULAG ground mark, so the
-  // landing page shows the real arena instead of an empty grid.
+  // trees, snow peaks, corner towers — so the landing page shows the real
+  // arena instead of an empty grid.
   function idleArena() {
     generateMap("home-showcase");
-    makeGulagDecal();
     buildMinimapStatic();
   }
 
