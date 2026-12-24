@@ -1865,9 +1865,13 @@ grant execute on function public.ban_user(uuid, text)         to service_role;
 revoke all on function public.join_pvp_match(uuid, smallint, text, text, text) from public, anon, authenticated;
 grant execute on function public.join_pvp_match(uuid, smallint, text, text, text) to service_role;
 grant execute on function public.leave_my_matches()                    to authenticated;
-grant execute on function public.finish_match(uuid, int)               to authenticated;
+-- finish_match / try_finalize are service_role only (see § lockdown below).
+-- Authoritative matches settle through settle_authoritative_match.
+revoke all on function public.finish_match(uuid, int)                  from public, anon, authenticated;
+grant execute on function public.finish_match(uuid, int)               to service_role;
 grant execute on function public.heartbeat(uuid)                       to authenticated;
-grant execute on function public.try_finalize(uuid)                    to authenticated;
+revoke all on function public.try_finalize(uuid)                       from public, anon, authenticated;
+grant execute on function public.try_finalize(uuid)                    to service_role;
 grant execute on function public.claim_payout_slot(uuid)               to authenticated;
 grant execute on function public.level_for_points(integer)             to authenticated;
 grant execute on function public.get_leaderboard(integer, text)        to authenticated, anon;
@@ -1965,7 +1969,7 @@ begin
 end;
 $$;
 
-revoke all on function public.admin_db_stats() from public;
+revoke all on function public.admin_db_stats() from public, anon, authenticated;
 grant execute on function public.admin_db_stats() to service_role;
 
 -- ---------------------------------------------------------------------------
@@ -2101,11 +2105,11 @@ begin
 end;
 $$;
 
-revoke all on function public.admin_assert_public_table(text) from public;
-revoke all on function public.admin_export_table(text)        from public;
-revoke all on function public.admin_snapshot()                from public;
-revoke all on function public.admin_truncate_table(text)      from public;
-revoke all on function public.admin_truncate_all()            from public;
+revoke all on function public.admin_assert_public_table(text) from public, anon, authenticated;
+revoke all on function public.admin_export_table(text)        from public, anon, authenticated;
+revoke all on function public.admin_snapshot()                from public, anon, authenticated;
+revoke all on function public.admin_truncate_table(text)      from public, anon, authenticated;
+revoke all on function public.admin_truncate_all()            from public, anon, authenticated;
 grant execute on function public.admin_assert_public_table(text) to service_role;
 grant execute on function public.admin_export_table(text)        to service_role;
 grant execute on function public.admin_snapshot()                to service_role;
@@ -3925,3 +3929,25 @@ end;
 $$;
 revoke all on function public.enforce_rate_limit_for(uuid, text, int, interval) from public, anon, authenticated;
 grant execute on function public.enforce_rate_limit_for(uuid, text, int, interval) to service_role;
+
+-- ============================================================================
+-- Lock down admin data-ops + legacy settlement RPCs. Mirrors
+-- migrations/20261224_lockdown_admin_and_legacy_rpcs.sql. CREATE OR REPLACE
+-- of admin_truncate_* above keeps prior grants, so revoke again here.
+-- ============================================================================
+revoke all on function public.admin_truncate_all()            from public, anon, authenticated;
+revoke all on function public.admin_truncate_table(text)      from public, anon, authenticated;
+revoke all on function public.admin_export_table(text)        from public, anon, authenticated;
+revoke all on function public.admin_snapshot()                from public, anon, authenticated;
+revoke all on function public.admin_db_stats()                from public, anon, authenticated;
+revoke all on function public.admin_assert_public_table(text) from public, anon, authenticated;
+revoke all on function public.finish_match(uuid, int)         from public, anon, authenticated;
+revoke all on function public.try_finalize(uuid)              from public, anon, authenticated;
+grant execute on function public.admin_truncate_all()            to service_role;
+grant execute on function public.admin_truncate_table(text)      to service_role;
+grant execute on function public.admin_export_table(text)        to service_role;
+grant execute on function public.admin_snapshot()                to service_role;
+grant execute on function public.admin_db_stats()                to service_role;
+grant execute on function public.admin_assert_public_table(text) to service_role;
+grant execute on function public.finish_match(uuid, int)         to service_role;
+grant execute on function public.try_finalize(uuid)              to service_role;

@@ -24,6 +24,7 @@ function fakeStorage() {
     async get(k) { return m.has(k) ? structuredClone(m.get(k)) : undefined; },
     async put(k, v) { m.set(k, structuredClone(v)); },
     async setAlarm() {},
+    async deleteAll() { m.clear(); },
   };
 }
 function fakeCtx(storage = fakeStorage()) {

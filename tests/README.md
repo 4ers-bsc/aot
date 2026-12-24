@@ -54,6 +54,9 @@ Requirements: PostgreSQL 14+ server binaries with `pgcrypto`
 | `11_pot_leave_saved_fee` | leaving a waiting lobby subtracts the fee saved on the match |
 | `12_degentx_skin` | skin 3 (degentx) can be saved and chosen at onboarding; unknown ids stay rejected |
 | `13_degenty_skin` | skin 4 (degenty) can be saved and chosen at onboarding; unknown ids stay rejected |
+| `14_lockdown_admin_and_legacy_rpcs` | anon/authenticated cannot execute admin data-ops or `finish_match` / `try_finalize`; `service_role` can |
+
+The runner also executes every file in `supabase/tests/` after the cases above.
 
 The runner forces `timezone=UTC` because `started_at` is written with
 `timezone('utc', now())` into `timestamptz`, which shifts by the session offset
