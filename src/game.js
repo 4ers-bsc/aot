@@ -1137,7 +1137,7 @@ export function createArenaGame(options) {
     // centre banner toward its corner tower: GULAG is on west along 0 and
     // NO ONE ESCAPES on north along -14, so both flags sit clear of them.
     placeFlag("north", 16, solFlag, 1);
-    placeFlag("west", 16, pumpFlag, -1);
+    placeFlag("west", 22, pumpFlag, 1);
 
 
     scene.add(rampart);
