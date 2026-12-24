@@ -12,6 +12,7 @@ import { escapeHtml } from "./utils.js";
 import { APPEARANCE_PRESETS } from "./appearance.js";
 import { WALL_THEME } from "./wallThemes.js";
 import { getSnowPack, warmSnowPacks } from "./snowStyles.js";
+import { buildOuterTerrain } from "./outerTerrain.js";
 import { initSfx, setSfxEnabled, playSfx, setWaterLoop } from "./sound.js";
 import { generateArena } from "../shared/sim/arena.js";
 import { createInputLog, predictFromSnapshot } from "./net/prediction.js";
@@ -261,6 +262,11 @@ export function createArenaGame(options) {
   ground.receiveShadow = true;
   scene.add(ground);
 
+  // Greyish snowy ground + sparse low-poly mountains/terrain outside the arena.
+  // Two static meshes = two extra draw calls; see outerTerrain.js.
+  const outerTerrain = buildOuterTerrain({ mapHalf: MAP_HALF, ledgeOut: MAP_HALF + 3.2 }); // 3.2 = LEDGE_W
+  scene.add(outerTerrain);
+
   const snowAnisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
   function applySnowStyle() {
     const pack = getSnowPack({ lowQuality: LOW_QUALITY, anisotropy: snowAnisotropy });
@@ -276,6 +282,8 @@ export function createArenaGame(options) {
     mat.needsUpdate = true;
     applySnowBrightness();
     if (snowEdgeReady) paintSnowEdges();
+    // Outer snowfield reuses the same already-loaded snow albedo (tinted blackish).
+    outerTerrain.userData.applySnowPack(pack);
   }
   function applySnowBrightness() {
     ground.material.color.setRGB(1.16, 1.18, 1.2);
@@ -371,7 +379,10 @@ export function createArenaGame(options) {
   const WALL_T = 2.6;                     // rampart thickness
   const WALL_H = 6.6;                     // rampart height above the floor
   const WALL_MID = MAP_HALF + WALL_T / 2; // wall centreline (inner face at the rim)
-  const FENCE_H = 9.4;                    // barbed-wire fence top strand height (tall)
+  const WALL_LOW = 4.0;                   // brick curtain-wall height at the rim (was 2.8: +43%)
+  const WALL_RISE = WALL_LOW - 2.8;       // how much taller than the original wall; fence,
+                                          // beacons, banners and tower trim ride up with it
+  const FENCE_H = 9.4 + WALL_RISE;        // barbed-wire fence top strand height (tall)
   const wallObjects = []; // tracks all wall scene objects for disposal
   // GULAG cloth banner draped over the left map edge. Each entry is animated
   // per frame in animate(): an unfurl drop when built, then a continuous
@@ -543,14 +554,13 @@ export function createArenaGame(options) {
     //    barbed wire atop a proper wall. Painted with the shared WALL_THEME
     //    brick face (near-black courses laced with glowing white grout). Cosmetic
     //    only — it sits on the wire line (±WMID), outside the play boundary.
-    const WALL_LOW = 2.8;                       // brick wall height at the rim
     const RUN = 2 * WMID;                        // corner-to-corner span
     const brickFaceTex = (() => {
       const c = document.createElement("canvas"); c.width = 256; c.height = 128;
       WALL_THEME.drawFace(c.getContext("2d"), 256, 128);
       const t = new THREE.CanvasTexture(c);
       t.wrapS = t.wrapT = THREE.RepeatWrapping;
-      t.repeat.set(Math.max(1, Math.round(RUN / 10)), 1); // ~2-unit bricks along the run
+      t.repeat.set(Math.max(1, Math.round(RUN / 10)), WALL_LOW / 2.8); // ~2-unit bricks, not stretched by the taller wall
       return t;
     })();
     const brickWallMat = new THREE.MeshStandardMaterial({
@@ -582,7 +592,9 @@ export function createArenaGame(options) {
     //    overlaps the play floor.
     const postMat = new THREE.MeshStandardMaterial({ color: 0x26292f, roughness: 0.5, metalness: 0.72 });
     const wireMat = new THREE.LineBasicMaterial({ color: 0xb9c0c8, transparent: true, opacity: 0.9 });
-    const STRAND_YS = [1.5, 3.1, 4.7, 6.3, 7.9, FENCE_H]; // horizontal strand heights
+    // Horizontal strand heights: the lowest one is buried inside the wall; the
+    // rest climb from just above the wall top to the fence top.
+    const STRAND_YS = [1.5, WALL_LOW + 0.3, WALL_LOW + 1.9, WALL_LOW + 3.5, WALL_LOW + 5.1, FENCE_H];
     const ARM_YS = [FENCE_H + 0.7, FENCE_H + 1.4];        // inward-canted top strands
     const CANT = 1.3;                                     // inward lean of the top arm
 
@@ -621,8 +633,10 @@ export function createArenaGame(options) {
         const p = a + (b - a) * (i / n);
         if (Math.abs(p) > WMID - T_W / 2 + 0.2) continue;
         const [x, z] = XZ(p);
-        const post = mesh(new THREE.CylinderGeometry(0.22, 0.3, FENCE_H, 8), postMat);
-        post.position.set(x, FENCE_H / 2, z); rampart.add(post);
+        // Posts stand on the wall top (their buried lower part is skipped).
+        const postH = FENCE_H - WALL_LOW + 0.1;
+        const post = mesh(new THREE.CylinderGeometry(0.22, 0.28, postH, 8), postMat);
+        post.position.set(x, WALL_LOW - 0.1 + postH / 2, z); rampart.add(post);
         const [ex, ez] = XZ(p, inward * CANT);
         const arm = mesh(new THREE.CylinderGeometry(0.12, 0.12, 1.95, 6), postMat);
         arm.position.set((x + ex) / 2, FENCE_H + 0.9, (z + ez) / 2);
@@ -782,11 +796,11 @@ export function createArenaGame(options) {
       const H = 15.5;
       slab(T_W + 0.6, 0.9, T_W + 0.6, darkMat2, x, 0.45, z);      // base plinth
       slab(T_W, H, T_W, darkMat, x, H / 2, z);                    // shaft
-      [3.6, 7.6, 11.6].forEach((ty) => slab(T_W + 0.35, 0.42, T_W + 0.35, goldMat, x, ty, z)); // gold bands
+      [3.6 + WALL_RISE, 7.6 + WALL_RISE, 11.6 + WALL_RISE].forEach((ty) => slab(T_W + 0.35, 0.42, T_W + 0.35, goldMat, x, ty, z)); // gold bands
       const pf = T_W / 2 + 0.05;                                  // GULAG plaques
       [[0, pf, 0], [0, -pf, Math.PI], [pf, 0, Math.PI / 2], [-pf, 0, -Math.PI / 2]].forEach(([ox, oz, ry]) => {
         const pl = new THREE.Mesh(new THREE.PlaneGeometry(2.7, 2.7), plaqueMat);
-        pl.position.set(x + ox, 9.6, z + oz); pl.rotation.y = ry; rampart.add(pl);
+        pl.position.set(x + ox, 9.6 + WALL_RISE, z + oz); pl.rotation.y = ry; rampart.add(pl);
       });
       slab(T_W + 0.9, 1.0, T_W + 0.9, goldMat, x, H + 0.4, z);    // crown lip
       slab(T_W + 0.3, 1.2, T_W + 0.3, darkMat2, x, H + 1.5, z);   // crown wall
@@ -897,7 +911,7 @@ export function createArenaGame(options) {
         strap.position.set((k / nStrap - 0.5) * w * 0.82, h / 2 + 0.1, 0.12); grp.add(strap);
       }
 
-      const cy = WALL_H + 3 + h / 2;
+      const cy = WALL_H + 3 + WALL_RISE + h / 2; // lifted with the taller wall / fence
       if (wall === "north") grp.position.set(along, cy, -WMID);
       else { grp.position.set(-WMID, cy, along); grp.rotation.y = Math.PI / 2; }
       rampart.add(grp);
@@ -969,24 +983,160 @@ export function createArenaGame(options) {
       g.fillStyle = goldTextFill(g, H * 0.6, H * 0.74); g.font = bannerFont(state, H * 0.13);
       g.fillText("ONLY ONE WALKS OUT", W / 2, H * 0.66);
     };
-    // Sponsor logo, contained inside the hem with its aspect ratio preserved.
-    // (Asset: assets/solana.png — swap this file to re-brand the arena
-    // banner; the render path is otherwise chain-agnostic.)
-    const drawLogo = (g, W, H, state) => {
-      if (!state.img) return;
-      const pad = Math.min(W, H) * 0.2;
-      const availW = W - pad * 2, availH = H - pad * 2;
-      const scale = Math.min(availW / state.img.width, availH / state.img.height);
-      const dw = state.img.width * scale, dh = state.img.height * scale;
-      g.drawImage(state.img, (W - dw) / 2, (H - dh) / 2, dw, dh);
-    };
 
     placeBanner("west",  0,  17, 8, drawGulag);        // GULAG cloth banner
     placeBanner("north", -14, 17, 7, drawTrade);       // NO ONE ESCAPES
-    const rhBanner = placeBanner("north", 15, 12, 6.5, drawLogo); // sponsor logo
-    const rhImg = new Image();
-    rhImg.onload = () => { rhBanner.state.img = rhImg; rhBanner.repaint(); };
-    rhImg.src = "/solana.png";
+    // -- Sponsor FLAGS: Solana + pump.fun on upright poles planted on the wall
+    //    top (they replace the old flat Solana wall banner). Each flag is a
+    //    static, gently folded cloth rectangle flying along its wall from a
+    //    shared pole/cloth geometry; no per-frame animation, no shadows.
+    //    Cost: 2 flags = 4 draw calls (merged pole+finial, cloth), 2 canvas textures.
+    const FLAG_W = 7.2, FLAG_H = 4.6, FLAG_POLE_H = 13.6;
+    // Pole + gold finial merged into ONE geometry with material groups, so each
+    // flagpole is a single draw call.
+    const flagPoleGeo = (() => {
+      const pole = new THREE.CylinderGeometry(0.16, 0.2, FLAG_POLE_H, 8).toNonIndexed();
+      pole.translate(0, FLAG_POLE_H / 2, 0);
+      const fin = new THREE.SphereGeometry(0.34, 10, 8).toNonIndexed();
+      fin.translate(0, FLAG_POLE_H + 0.2, 0);
+      const merged = new THREE.BufferGeometry();
+      for (const name of ["position", "normal", "uv"]) {
+        const a = pole.getAttribute(name), b = fin.getAttribute(name);
+        const arr = new Float32Array(a.array.length + b.array.length);
+        arr.set(a.array, 0); arr.set(b.array, a.array.length);
+        merged.setAttribute(name, new THREE.BufferAttribute(arr, a.itemSize));
+      }
+      merged.addGroup(0, pole.getAttribute("position").count, 0);
+      merged.addGroup(pole.getAttribute("position").count, fin.getAttribute("position").count, 1);
+      pole.dispose(); fin.dispose();
+      return merged;
+    })();
+    const flagClothGeo = (() => {
+      // Hoist edge at x = 0, fly edge at x = FLAG_W; two soft static folds that
+      // grow toward the free edge, plus a slight droop at the fly end.
+      const NX = 12, NY = 4, positions = [], uvs = [], indices = [];
+      for (let j = 0; j <= NY; j++) {
+        const v = j / NY;
+        for (let i = 0; i <= NX; i++) {
+          const u = i / NX;
+          const fold = Math.sin(u * Math.PI * 2.2) * 0.32 * u;
+          const droop = -0.35 * u * u;
+          positions.push(u * FLAG_W, FLAG_H / 2 - v * FLAG_H + droop * (0.6 + 0.4 * v), fold);
+          uvs.push(u, 1 - v);
+        }
+      }
+      for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) {
+        const a = j * (NX + 1) + i, b = a + 1, c2 = a + (NX + 1), d = c2 + 1;
+        indices.push(a, c2, b, b, c2, d);
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+      geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+      geo.setIndex(indices);
+      geo.computeVertexNormals();
+      return geo;
+    })();
+    // Cloth for flags flying toward -x: mirror X, flip U so the logo stays
+    // un-mirrored from the camera-facing (+z) side, reverse triangle winding,
+    // and recompute normals so the front face is properly lit toward the camera.
+    const flagClothGeoNeg = (() => {
+      const g = flagClothGeo.clone();
+      const p = g.getAttribute("position");
+      const uv = g.getAttribute("uv");
+      for (let i = 0; i < p.count; i++) {
+        p.setX(i, -p.getX(i));
+        uv.setX(i, 1 - uv.getX(i));
+      }
+      p.needsUpdate = true;
+      uv.needsUpdate = true;
+      const idx = g.getIndex();
+      for (let i = 0; i < idx.count; i += 3) {
+        const b = idx.getX(i + 1);
+        idx.setX(i + 1, idx.getX(i + 2));
+        idx.setX(i + 2, b);
+      }
+      idx.needsUpdate = true;
+      g.computeVertexNormals();
+      return g;
+    })();
+    // Shared dark woven flag field with a gold hem (matches the GULAG banners).
+    const flagGround = (g, W, H) => {
+      const grd = g.createLinearGradient(0, 0, 0, H);
+      grd.addColorStop(0, "#16161c"); grd.addColorStop(0.55, "#0e0e13"); grd.addColorStop(1, "#08080b");
+      g.fillStyle = grd; g.fillRect(0, 0, W, H);
+      g.globalAlpha = 0.05; g.strokeStyle = "#ffffff"; g.lineWidth = 1;
+      for (let y = 0; y < H; y += 3) { g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); }
+      g.globalAlpha = 1;
+      g.strokeStyle = "#e8b23a"; g.lineWidth = Math.max(6, H * 0.035);
+      g.strokeRect(g.lineWidth, g.lineWidth, W - 2 * g.lineWidth, H - 2 * g.lineWidth);
+    };
+    // Solana: the existing /solana.png wordmark, centred and contained.
+    const drawSolanaFlag = (g, W, H, state) => {
+      flagGround(g, W, H);
+      if (!state.img) return;
+      const padX = W * 0.12, padY = H * 0.2;
+      const scale = Math.min((W - padX * 2) / state.img.width, (H - padY * 2) / state.img.height);
+      const dw = state.img.width * scale, dh = state.img.height * scale;
+      g.drawImage(state.img, (W - dw) / 2, (H - dh) / 2, dw, dh);
+    };
+    // pump.fun: ONLY the attached pill logo (/pumpfun.png, transparent
+    // background), centred and contained. No wordmark.
+    const drawPumpFlag = (g, W, H, state) => {
+      flagGround(g, W, H);
+      if (!state.img) return;
+      const padX = W * 0.12, padY = H * 0.16;
+      const scale = Math.min((W - padX * 2) / state.img.width, (H - padY * 2) / state.img.height);
+      const dw = state.img.width * scale, dh = state.img.height * scale;
+      g.drawImage(state.img, (W - dw) / 2, (H - dh) / 2, dw, dh);
+    };
+    const flagMat = (paint) => {
+      const CW = Math.round(FLAG_W * 64), CH = Math.round(FLAG_H * 64);
+      const c = document.createElement("canvas"); c.width = CW; c.height = CH;
+      const g = c.getContext("2d");
+      const state = { img: null };
+      const tex = new THREE.CanvasTexture(c);
+      tex.anisotropy = 4;
+      const repaint = () => { paint(g, CW, CH, state); tex.needsUpdate = true; };
+      paint(g, CW, CH, state);
+      // Emissive lift keeps the dark field and logos readable under the night
+      // lighting, like the banners' own emissive cloth.
+      const mat = new THREE.MeshStandardMaterial({
+        map: tex, roughness: 0.7, metalness: 0.05, emissive: 0xffffff, emissiveMap: tex,
+        emissiveIntensity: 0.35, side: THREE.DoubleSide,
+      });
+      return { mat, state, repaint };
+    };
+    const solFlag = flagMat(drawSolanaFlag);
+    const pumpFlag = flagMat(drawPumpFlag);
+    const solImg = new Image();
+    solImg.onload = () => { solFlag.state.img = solImg; solFlag.repaint(); };
+    solImg.src = "/solana.png";
+    const pumpImg = new Image();
+    pumpImg.onload = () => { pumpFlag.state.img = pumpImg; pumpFlag.repaint(); };
+    pumpImg.src = "/pumpfun.png";
+
+    // Place a flag on `wall` at `along`. The pole stands on the wall top and the
+    // cloth flies along the wall in direction `dir`. Each flag is yawed ~20deg
+    // so its front face turns toward the isometric camera (+x/+z side).
+    const placeFlag = (wall, along, flag, dir = 1) => {
+      const grp = new THREE.Group();
+      const pole = new THREE.Mesh(flagPoleGeo, [postMat, goldMat]);
+      grp.add(pole);
+      const cloth = new THREE.Mesh(dir < 0 ? flagClothGeoNeg : flagClothGeo, flag.mat);
+      cloth.position.set(dir * 0.2, FLAG_POLE_H - 0.35 - FLAG_H / 2, 0);
+      grp.add(cloth);
+      [pole, cloth].forEach((m) => { m.castShadow = false; m.receiveShadow = false; });
+      if (wall === "north") { grp.position.set(along, WALL_LOW, -WMID); grp.rotation.y = 0; }
+      else { grp.position.set(-WMID, WALL_LOW, along); grp.rotation.y = Math.PI / 2; } // west
+      rampart.add(grp);
+    };
+    // One Solana flag (north) and one pump.fun flag (west), a symmetric pair on
+    // the two camera-facing far walls. The Solana flag stands where the old
+    // Solana banner hung (north, along 15). Each cloth flies AWAY from the
+    // centre banner toward its corner tower: GULAG is on west along 0 and
+    // NO ONE ESCAPES on north along -14, so both flags sit clear of them.
+    placeFlag("north", 16, solFlag, 1);
+    placeFlag("west", 22, pumpFlag, 1);
 
 
     scene.add(rampart);
