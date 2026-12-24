@@ -495,8 +495,8 @@ export function createArenaGame(options) {
   // -- Arena rampart: the "GULAG" fortress -------------------------------
   // A tall barbed-wire security fence rings the arena edge (dark-steel posts
   // strung with crossed-barb strands, canted inward on top arms), anchored at
-  // its corners by black-brick-and-gold beacon towers with glowing gold
-  // lanterns (palette from WALL_THEME), giant billboard signs (GULAG /
+  // its corners by industrial guard towers (concrete footings, braced steel
+  // legs, a railed deck and a weathered booth), giant billboard signs (GULAG /
   // ONLY ONE WALKS OUT / SOLANA) and gold crystal clusters.
   // Flame lamps ride the top of the fence. Built once and parented to the
   // scene, so it stays anchored to the map rim in both the lobby backdrop and a
@@ -649,7 +649,7 @@ export function createArenaGame(options) {
     barbedFence("z",  WMID, -WMID, WMID); // east
     barbedFence("x",  WMID, -WMID, WMID); // south (near camera)
 
-    // Perimeter lights only — fence posts, walls, and towers stay as on main.
+    // Perimeter beacons, wall sconces, and the corner guard-tower searchlights.
     const beaconGeo = new THREE.SphereGeometry(0.18, 8, 6);
     const beaconMat = new THREE.MeshStandardMaterial({
       color: 0xff2a22, emissive: 0xff1a12, emissiveIntensity: 2.4, roughness: 0.32, metalness: 0.15,
@@ -715,11 +715,13 @@ export function createArenaGame(options) {
       const c = document.createElement("canvas");
       c.width = c.height = 256;
       const g = c.getContext("2d");
-      const rad = g.createRadialGradient(128, 128, 2, 128, 128, 126);
-      rad.addColorStop(0, "rgba(255,206,118,0.82)");
-      rad.addColorStop(0.18, "rgba(255,176,72,0.4)");
-      rad.addColorStop(0.42, "rgba(255,148,52,0.16)");
-      rad.addColorStop(0.7, "rgba(255,128,40,0.05)");
+      const rad = g.createRadialGradient(128, 128, 6, 128, 128, 126);
+      // Broad core and a long penumbra so wall lamps throw a wide wash
+      // instead of a tight circular hotspot on the snow.
+      rad.addColorStop(0, "rgba(255,214,132,0.52)");
+      rad.addColorStop(0.2, "rgba(255,190,92,0.38)");
+      rad.addColorStop(0.46, "rgba(255,162,68,0.2)");
+      rad.addColorStop(0.74, "rgba(255,140,50,0.07)");
       rad.addColorStop(1, "rgba(255,120,32,0)");
       g.fillStyle = rad;
       g.fillRect(0, 0, 256, 256);
@@ -729,14 +731,19 @@ export function createArenaGame(options) {
     })();
     const washMat = new THREE.MeshBasicMaterial({
       map: softGlowTex, transparent: true, blending: THREE.AdditiveBlending,
-      depthWrite: false, opacity: 0.62, side: THREE.DoubleSide,
+      depthWrite: false, opacity: 0.46, side: THREE.DoubleSide,
       polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
     });
     const poolMat = new THREE.MeshBasicMaterial({
       map: softGlowTex, transparent: true, blending: THREE.AdditiveBlending,
-      depthWrite: false, opacity: 0.48, side: THREE.DoubleSide,
+      depthWrite: false, opacity: 0.34, side: THREE.DoubleSide,
       polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
     });
+    // Shared wash/pool geos: sconces reuse these instead of allocating a
+    // CircleGeometry per fixture. The wall wash is a plane kept above the
+    // snow so it never slices the floor into a hard diagonal seam.
+    const washGeo = new THREE.PlaneGeometry(7.6, 3.28);
+    const poolGeo = new THREE.CircleGeometry(7.8, 36);
     const placeSconce = (x, z, ix, iz) => {
       const yaw = Math.atan2(ix, iz);
       const mountX = x + ix * 0.08;
@@ -761,19 +768,20 @@ export function createArenaGame(options) {
       rampart.add(strip);
       wallLightObjs.push(strip);
 
-      // Soft radial wash on the wall, kept above the snow so the plane never
-      // slices the ground into a hard diagonal seam.
-      const wash = new THREE.Mesh(new THREE.CircleGeometry(2.35, 40), washMat);
-      wash.position.set(x + ix * 0.08, 1.42, z + iz * 0.08);
+      const wash = new THREE.Mesh(washGeo, washMat);
+      wash.position.set(x + ix * 0.1, 1.72, z + iz * 0.1);
       wash.rotation.y = yaw;
       rampart.add(wash);
       wallLightObjs.push(wash);
 
-      // Flat circular snow pool. Rotate only around X so the disc stays on the
-      // ground; a later Z spin would tilt it through the snow and clip.
-      const pool = new THREE.Mesh(new THREE.CircleGeometry(4.6, 48), poolMat);
+      // Flat snow pool. Rotate only around X so the disc stays on the
+      // ground; stretch it along the wall so a linear bar throws a wider,
+      // elongated wash rather than a small round dot.
+      const pool = new THREE.Mesh(poolGeo, poolMat);
       pool.rotation.x = -Math.PI / 2;
-      pool.position.set(x + ix * 2.7, 0.038, z + iz * 2.7);
+      if (iz !== 0) pool.scale.set(1.32, 0.94, 1);
+      else pool.scale.set(0.94, 1.32, 1);
+      pool.position.set(x + ix * 3.8, 0.038, z + iz * 3.8);
       rampart.add(pool);
       wallLightObjs.push(pool);
     };
@@ -784,34 +792,228 @@ export function createArenaGame(options) {
       placeSconce(MAP_HALF, t, -1, 0);
     }
     [[0, -MAP_HALF + 2.4], [0, MAP_HALF - 2.4], [-MAP_HALF + 2.4, 0], [MAP_HALF - 2.4, 0]].forEach(([x, z]) => {
-      const flood = new THREE.PointLight(0xffb15a, LOW_QUALITY ? 1.05 : 1.55, 38, 1.45);
+      const flood = new THREE.PointLight(0xffb15a, LOW_QUALITY ? 0.78 : 1.12, 56, 1.08);
       flood.position.set(x, 2.2, z);
       rampart.add(flood);
       wallLightObjs.push(flood);
     });
 
-    // -- Four corner beacon towers: a tall dark shaft banded with gold, GULAG
-    //    plaques on every face, a crenellated crown and a glowing gold lantern.
-    [[-WMID, -WMID], [WMID, -WMID], [-WMID, WMID], [WMID, WMID]].forEach(([x, z]) => {
-      const H = 15.5;
-      slab(T_W + 0.6, 0.9, T_W + 0.6, darkMat2, x, 0.45, z);      // base plinth
-      slab(T_W, H, T_W, darkMat, x, H / 2, z);                    // shaft
-      [3.6 + WALL_RISE, 7.6 + WALL_RISE, 11.6 + WALL_RISE].forEach((ty) => slab(T_W + 0.35, 0.42, T_W + 0.35, goldMat, x, ty, z)); // gold bands
-      const pf = T_W / 2 + 0.05;                                  // GULAG plaques
-      [[0, pf, 0], [0, -pf, Math.PI], [pf, 0, Math.PI / 2], [-pf, 0, -Math.PI / 2]].forEach(([ox, oz, ry]) => {
-        const pl = new THREE.Mesh(new THREE.PlaneGeometry(2.7, 2.7), plaqueMat);
-        pl.position.set(x + ox, 9.6 + WALL_RISE, z + oz); pl.rotation.y = ry; rampart.add(pl);
-      });
-      slab(T_W + 0.9, 1.0, T_W + 0.9, goldMat, x, H + 0.4, z);    // crown lip
-      slab(T_W + 0.3, 1.2, T_W + 0.3, darkMat2, x, H + 1.5, z);   // crown wall
-      const o = T_W / 2;                                          // crown merlons
-      [[-o, -o], [o, -o], [-o, o], [o, o]].forEach(([ox, oz]) => slab(0.85, 1.6, 0.85, goldMat, x + ox, H + 1.5, z + oz));
-      slab(T_W - 1.8, 2.8, T_W - 1.8, goldGlowMat, x, H + 3.3, z); // glowing lantern
-      slab(T_W - 0.6, 0.7, T_W - 0.6, goldMat, x, H + 5.0, z);     // lantern cap
-      slab(0.5, 1.5, 0.5, goldMat, x, H + 6.0, z);                 // finial spike
-      const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: goldGlowTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.95 }));
-      glow.position.set(x, H + 3.5, z); glow.scale.set(10, 10, 1); rampart.add(glow);
+    // -- Four corner guard towers: concrete footings, braced steel legs, a
+    //    railed catwalk, a weathered booth with slit windows, a ladder, and a
+    //    hooded searchlight aimed into the yard. Cosmetic only — they sit on
+    //    the wall centreline outside the play boundary.
+    const concreteMat = new THREE.MeshStandardMaterial({ color: 0x6d6a62, roughness: 0.94, metalness: 0.05 });
+    const rustSteelMat = new THREE.MeshStandardMaterial({ color: 0x3c3934, roughness: 0.64, metalness: 0.7 });
+    const darkSteelMat = new THREE.MeshStandardMaterial({ color: 0x23262b, roughness: 0.5, metalness: 0.78 });
+    const cabMat = new THREE.MeshStandardMaterial({ color: 0x2a2824, roughness: 0.72, metalness: 0.4 });
+    const roofMat = new THREE.MeshStandardMaterial({ color: 0x3a3731, roughness: 0.8, metalness: 0.52 });
+    const slitMat = new THREE.MeshStandardMaterial({
+      color: 0x1a1208, emissive: 0xffb24a, emissiveIntensity: 0.95, roughness: 0.42, metalness: 0.12,
     });
+    const lensMat = new THREE.MeshStandardMaterial({
+      color: 0xffe2a8, emissive: 0xffc56a, emissiveIntensity: 1.55, roughness: 0.24, metalness: 0.18,
+    });
+    const snowCapMat = new THREE.MeshStandardMaterial({ color: 0xdde6ef, roughness: 0.88, metalness: 0.02 });
+    const unitBoxGeo = new THREE.BoxGeometry(1, 1, 1);
+    const footingGeo = new THREE.BoxGeometry(1.28, 0.52, 1.28);
+    const plinthGeo = new THREE.BoxGeometry(T_W + 0.35, 0.38, T_W + 0.35);
+    const deckGeo = new THREE.BoxGeometry(4.55, 0.16, 4.55);
+    const cabGeo = new THREE.BoxGeometry(3.15, 2.45, 3.15);
+    const roofGeo = new THREE.BoxGeometry(3.72, 0.12, 3.72);
+    const ridgeGeo = new THREE.BoxGeometry(3.78, 0.07, 0.16);
+    const slitGeo = new THREE.BoxGeometry(0.72, 0.22, 0.08);
+    const frameGeo = new THREE.BoxGeometry(0.86, 0.34, 0.06);
+    const postGeo = new THREE.BoxGeometry(0.08, 0.92, 0.08);
+    const railGeoX = new THREE.BoxGeometry(4.55, 0.06, 0.06);
+    const railGeoZ = new THREE.BoxGeometry(0.06, 0.06, 4.55);
+    const rungGeo = new THREE.BoxGeometry(0.62, 0.05, 0.08);
+    const housingGeo = new THREE.CylinderGeometry(0.28, 0.34, 0.62, 10);
+    const lensGeo = new THREE.CircleGeometry(0.24, 12);
+    const yokeGeo = new THREE.BoxGeometry(0.1, 0.42, 0.1);
+    const BEAM_UP = new THREE.Vector3(0, 1, 0);
+    const addBeam = (x1, y1, z1, x2, y2, z2, thick, mat) => {
+      const dx = x2 - x1, dy = y2 - y1, dz = z2 - z1;
+      const len = Math.hypot(dx, dy, dz) || 0.001;
+      const m = mesh(unitBoxGeo, mat);
+      m.scale.set(thick, len, thick);
+      m.position.set((x1 + x2) / 2, (y1 + y2) / 2, (z1 + z2) / 2);
+      m.quaternion.setFromUnitVectors(BEAM_UP, new THREE.Vector3(dx / len, dy / len, dz / len));
+      rampart.add(m);
+      return m;
+    };
+    const addWatchTower = (x, z) => {
+      const inwardX = x > 0 ? -1 : 1;
+      const inwardZ = z > 0 ? -1 : 1;
+      const leg = 1.72;
+      const deckY = 12.15;
+      const corners = [[-leg, -leg], [leg, -leg], [-leg, leg], [leg, leg]];
+
+      const plinth = mesh(plinthGeo, concreteMat);
+      plinth.position.set(x, 0.19, z);
+      rampart.add(plinth);
+      const plinthSnow = mesh(new THREE.BoxGeometry(T_W + 0.42, 0.08, T_W + 0.42), snowCapMat);
+      plinthSnow.position.set(x, 0.42, z);
+      plinthSnow.castShadow = false;
+      rampart.add(plinthSnow);
+
+      corners.forEach(([ox, oz]) => {
+        const foot = mesh(footingGeo, concreteMat);
+        foot.position.set(x + ox, 0.64, z + oz);
+        rampart.add(foot);
+        addBeam(x + ox, 0.88, z + oz, x + ox, deckY, z + oz, 0.26, rustSteelMat);
+      });
+
+      // Diagonal cross-bracing on every face, two bays high, plus mid girts.
+      const faces = [
+        [[-leg, -leg], [leg, -leg]],
+        [[-leg, leg], [leg, leg]],
+        [[-leg, -leg], [-leg, leg]],
+        [[leg, -leg], [leg, leg]],
+      ];
+      [[1.15, 6.35], [6.35, deckY - 0.12]].forEach(([y0, y1]) => {
+        faces.forEach(([[ax, az], [bx, bz]]) => {
+          addBeam(x + ax, y0, z + az, x + bx, y1, z + bz, 0.09, darkSteelMat);
+          addBeam(x + ax, y1, z + az, x + bx, y0, z + bz, 0.09, darkSteelMat);
+          addBeam(x + ax, y0, z + az, x + bx, y0, z + bz, 0.08, rustSteelMat);
+        });
+      });
+
+      const deck = mesh(deckGeo, darkSteelMat);
+      deck.position.set(x, deckY, z);
+      rampart.add(deck);
+      const deckSnow = mesh(new THREE.BoxGeometry(4.62, 0.05, 4.62), snowCapMat);
+      deckSnow.position.set(x, deckY + 0.1, z);
+      deckSnow.castShadow = false;
+      rampart.add(deckSnow);
+
+      const railY = deckY + 0.54;
+      [[0, -2.22, railGeoX], [0, 2.22, railGeoX], [-2.22, 0, railGeoZ], [2.22, 0, railGeoZ]].forEach(([ox, oz, geo]) => {
+        const rail = mesh(geo, rustSteelMat);
+        rail.position.set(x + ox, railY, z + oz);
+        rampart.add(rail);
+        const mid = mesh(geo, rustSteelMat);
+        mid.position.set(x + ox, railY - 0.38, z + oz);
+        rampart.add(mid);
+      });
+      [[-2.22, -2.22], [2.22, -2.22], [-2.22, 2.22], [2.22, 2.22], [0, -2.22], [0, 2.22], [-2.22, 0], [2.22, 0]].forEach(([ox, oz]) => {
+        const post = mesh(postGeo, darkSteelMat);
+        post.position.set(x + ox, deckY + 0.54, z + oz);
+        rampart.add(post);
+      });
+
+      const cabY = deckY + 1.38;
+      const cab = mesh(cabGeo, cabMat);
+      cab.position.set(x, cabY, z);
+      rampart.add(cab);
+      const roof = mesh(roofGeo, roofMat);
+      roof.position.set(x, cabY + 1.32, z);
+      rampart.add(roof);
+      [-1.2, -0.4, 0.4, 1.2].forEach((oz) => {
+        const ridge = mesh(ridgeGeo, darkSteelMat);
+        ridge.position.set(x, cabY + 1.42, z + oz);
+        rampart.add(ridge);
+      });
+      const roofSnow = mesh(new THREE.BoxGeometry(3.8, 0.07, 3.8), snowCapMat);
+      roofSnow.position.set(x, cabY + 1.5, z);
+      roofSnow.castShadow = false;
+      rampart.add(roofSnow);
+
+      // Armored slit windows with a thin steel frame and a warm interior glow.
+      const slitFaces = [
+        [0, 1.6, 0], [0, -1.6, Math.PI], [1.6, 0, Math.PI / 2], [-1.6, 0, -Math.PI / 2],
+      ];
+      slitFaces.forEach(([ox, oz, ry]) => {
+        const frame = mesh(frameGeo, darkSteelMat);
+        frame.position.set(x + ox, cabY + 0.18, z + oz);
+        frame.rotation.y = ry;
+        rampart.add(frame);
+        const slit = mesh(slitGeo, slitMat);
+        slit.position.set(x + ox * 1.02, cabY + 0.18, z + oz * 1.02);
+        slit.rotation.y = ry;
+        rampart.add(slit);
+      });
+      const boothGlow = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: goldGlowTex, transparent: true, blending: THREE.AdditiveBlending,
+        depthWrite: false, opacity: 0.42,
+      }));
+      boothGlow.position.set(x, cabY + 0.1, z);
+      boothGlow.scale.set(3.4, 2.2, 1);
+      rampart.add(boothGlow);
+      wallLightObjs.push(boothGlow);
+
+      const fixture = mesh(new THREE.BoxGeometry(0.28, 0.12, 0.28), goldGlowMat);
+      fixture.position.set(x, cabY + 0.95, z);
+      fixture.castShadow = false;
+      rampart.add(fixture);
+      wallLightObjs.push(fixture);
+
+      const plaque = new THREE.Mesh(new THREE.PlaneGeometry(1.35, 1.35), plaqueMat);
+      plaque.position.set(x + inwardX * 1.62, cabY - 0.55, z);
+      plaque.rotation.y = inwardX > 0 ? Math.PI / 2 : -Math.PI / 2;
+      rampart.add(plaque);
+      const goldBand = mesh(new THREE.BoxGeometry(3.22, 0.08, 3.22), goldMat);
+      goldBand.position.set(x, cabY + 1.18, z);
+      rampart.add(goldBand);
+
+      // Ladder on the inward corner, from the snow up to the deck hatch.
+      const ladX = x + inwardX * (leg + 0.22);
+      const ladZ = z + inwardZ * (leg + 0.22);
+      const perpX = -inwardZ, perpZ = inwardX;
+      addBeam(ladX + perpX * 0.28, 0.7, ladZ + perpZ * 0.28, ladX + perpX * 0.28, deckY + 0.15, ladZ + perpZ * 0.28, 0.06, rustSteelMat);
+      addBeam(ladX - perpX * 0.28, 0.7, ladZ - perpZ * 0.28, ladX - perpX * 0.28, deckY + 0.15, ladZ - perpZ * 0.28, 0.06, rustSteelMat);
+      const ladYaw = Math.atan2(inwardX, inwardZ);
+      for (let y = 1.15; y < deckY; y += 0.72) {
+        const rung = mesh(rungGeo, darkSteelMat);
+        rung.position.set(ladX, y, ladZ);
+        rung.rotation.y = ladYaw + Math.PI / 2;
+        rampart.add(rung);
+      }
+
+      // Hooded searchlight on a short yoke, aimed down into the yard.
+      const lampX = x + inwardX * 1.85;
+      const lampZ = z + inwardZ * 1.85;
+      const lampY = cabY + 1.72;
+      const aim = new THREE.Vector3(inwardX, -0.18, inwardZ).normalize();
+      [-0.22, 0.22].forEach((side) => {
+        const yoke = mesh(yokeGeo, darkSteelMat);
+        yoke.position.set(lampX + perpX * side, lampY - 0.28, lampZ + perpZ * side);
+        rampart.add(yoke);
+      });
+      const housing = mesh(housingGeo, housingMat);
+      housing.position.set(lampX, lampY, lampZ);
+      housing.quaternion.setFromUnitVectors(BEAM_UP, aim);
+      rampart.add(housing);
+      wallLightObjs.push(housing);
+      const lens = new THREE.Mesh(lensGeo, lensMat);
+      lens.position.set(lampX + inwardX * 0.34, lampY - 0.04, lampZ + inwardZ * 0.34);
+      lens.lookAt(lampX + inwardX * 8, 0.4, lampZ + inwardZ * 8);
+      rampart.add(lens);
+      wallLightObjs.push(lens);
+      const lampGlow = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: goldGlowTex, transparent: true, blending: THREE.AdditiveBlending,
+        depthWrite: false, opacity: 0.7,
+      }));
+      lampGlow.position.copy(lens.position);
+      lampGlow.scale.set(2.6, 2.6, 1);
+      rampart.add(lampGlow);
+      wallLightObjs.push(lampGlow);
+
+      const pool = new THREE.Mesh(poolGeo, poolMat);
+      pool.rotation.x = -Math.PI / 2;
+      pool.scale.set(1.15, 1.15, 1);
+      pool.position.set(x + inwardX * 7.2, 0.038, z + inwardZ * 7.2);
+      rampart.add(pool);
+      wallLightObjs.push(pool);
+
+      const spot = new THREE.SpotLight(0xffc078, LOW_QUALITY ? 0.85 : 1.22, 46, Math.PI / 5.4, 0.64, 1.1);
+      spot.position.set(lampX, lampY, lampZ);
+      spot.castShadow = false;
+      spot.target.position.set(x + inwardX * 14, 0.3, z + inwardZ * 14);
+      rampart.add(spot);
+      rampart.add(spot.target);
+      wallLightObjs.push(spot);
+    };
+    [[-WMID, -WMID], [WMID, -WMID], [-WMID, WMID], [WMID, WMID]].forEach(([x, z]) => addWatchTower(x, z));
 
     // -- Hanging cloth banners above the two far walls (they replaced the old
     //    rigid billboards). `wall` is "north" (z=-WMID, facing +z) or "west"
@@ -949,20 +1151,23 @@ export function createArenaGame(options) {
       rampart.add(strip);
       wallLightObjs.push(strip);
 
-      const wash = new THREE.Mesh(new THREE.CircleGeometry(Math.max(2.8, w * 0.28), 40), washMat);
+      const wash = new THREE.Mesh(washGeo, washMat);
+      wash.scale.set(Math.max(1.15, w * 0.09), 1.35, 1);
       wash.position.copy(origin).addScaledVector(inward, 0.2);
       wash.rotation.y = yaw;
       rampart.add(wash);
       wallLightObjs.push(wash);
 
-      const pool = new THREE.Mesh(new THREE.CircleGeometry(5.2, 48), poolMat);
+      const pool = new THREE.Mesh(poolGeo, poolMat);
       pool.rotation.x = -Math.PI / 2;
-      pool.position.copy(origin).addScaledVector(inward, 3.1);
+      if (wall === "north") pool.scale.set(1.38, 0.96, 1);
+      else pool.scale.set(0.96, 1.38, 1);
+      pool.position.copy(origin).addScaledVector(inward, 4.0);
       pool.position.y = 0.038;
       rampart.add(pool);
       wallLightObjs.push(pool);
 
-      const light = new THREE.PointLight(0xffb15a, LOW_QUALITY ? 1.05 : 1.55, 34, 1.4);
+      const light = new THREE.PointLight(0xffb15a, LOW_QUALITY ? 0.78 : 1.12, 52, 1.08);
       light.position.copy(lampPos).addScaledVector(inward, 0.7);
       rampart.add(light);
       wallLightObjs.push(light);
@@ -3244,8 +3449,8 @@ export function createArenaGame(options) {
     clearMap();
     const rng = makeRng(seedStr || "demo");
     buildRiver(rng);
-    // The old corner watchtowers were removed — the arena is now ringed by the
-    // rampart's corner beacon towers instead.
+    // Play-floor watchtowers stay off the combat map — the rampart's corner
+    // guard towers sit outside the collision boundary.
     const scatter = (count, adder, gap) => {
       let made = 0, tries = 0;
       while (made < count && tries < count * 40) {
