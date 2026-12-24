@@ -35,6 +35,12 @@ function caveaScale(ang) {
   return 1 - 0.78 * smooth(0.02, 0.82, near);
 }
 
+// Surviving monumental arc on the camera-background (-x/-z) diagonal.
+function summitWeight(ang) {
+  const far = -(Math.cos(ang) + Math.sin(ang)) / Math.SQRT2;
+  return smooth(0.28, 0.9, far);
+}
+
 // Low-frequency lobes so ruin is clustered and asymmetric around the ring.
 function sectorRuin(ang) {
   const n = 0.46 * Math.sin(ang * 2.0 + 0.35)
@@ -48,7 +54,7 @@ function yawTowardCenter(x, z) {
 }
 
 export const COLOSSEUM_INNER_R = 78.6;
-export const COLOSSEUM_OUTER_R = 110.2;
+export const COLOSSEUM_OUTER_R = 126.4;
 
 export function buildColosseum({ mapHalf = 50, lowQuality = false } = {}) {
   const rand = mulberry32(0xc01a55e0);
@@ -57,16 +63,19 @@ export function buildColosseum({ mapHalf = 50, lowQuality = false } = {}) {
 
   const INNER_R = COLOSSEUM_INNER_R;
   const TIER_N = lowQuality ? 8 : 11;
+  const SUMMIT_EXTRA = lowQuality ? 5 : 7;
+  const TIER_MAX = TIER_N + SUMMIT_EXTRA;
   const TIER_D = 2.22;
   const TIER_H = 1.12;
   const AISLES = 12;
   const AISLE_HALF = 0.038;
   const SEG_W = lowQuality ? 2.7 : 2.15;
-  const FACADE_R = INNER_R + TIER_N * TIER_D + 2.6;
-  const OUTER_R = Math.max(COLOSSEUM_OUTER_R, FACADE_R + 3.4);
+  const FACADE_BASE = INNER_R + TIER_N * TIER_D + 2.6;
+  const facadeR = (ang) => FACADE_BASE + summitWeight(ang) * SUMMIT_EXTRA * TIER_D;
+  const OUTER_R = Math.max(COLOSSEUM_OUTER_R, FACADE_BASE + SUMMIT_EXTRA * TIER_D + 3.4);
   const PLAZA_INNER = mapHalf + 3.4;
-  const MAX_SPECTATORS = lowQuality ? 1080 : 2760;
-  const CROWD_STEP = lowQuality ? 0.78 : 0.56;
+  const MAX_SPECTATORS = lowQuality ? 3200 : 7800;
+  const CROWD_STEP = lowQuality ? 0.4 : 0.28;
   const SNOW_H = 0.07;
 
   const limestoneMat = new THREE.MeshStandardMaterial({
@@ -151,7 +160,7 @@ export function buildColosseum({ mapHalf = 50, lowQuality = false } = {}) {
   group.add(podium);
 
   const foundation = new THREE.Mesh(
-    new THREE.RingGeometry(INNER_R - 0.2, INNER_R + TIER_N * TIER_D + 0.6, 72, 1),
+    new THREE.RingGeometry(INNER_R - 0.2, INNER_R + TIER_MAX * TIER_D + 0.6, 72, 1),
     stoneDarkMat
   );
   foundation.rotation.x = -Math.PI / 2;
@@ -199,20 +208,22 @@ export function buildColosseum({ mapHalf = 50, lowQuality = false } = {}) {
     });
   };
 
-  for (let tier = 0; tier < TIER_N; tier++) {
+  for (let tier = 0; tier < TIER_MAX; tier++) {
     const rMid = INNER_R + (tier + 0.5) * TIER_D;
     const circ = Math.PI * 2 * rMid;
     const n = Math.max(28, Math.round(circ / SEG_W));
     for (let i = 0; i < n; i++) {
       const ang = (i / n) * Math.PI * 2 + (tier % 2) * (Math.PI / n);
-      const scaleH = caveaScale(ang);
-      const ruin = sectorRuin(ang);
+      const summit = summitWeight(ang);
+      if (tier >= TIER_N && summit < 0.42) continue;
+      const scaleH = Math.max(caveaScale(ang), 0.62 + 0.55 * summit);
+      const ruin = sectorRuin(ang) * (1 - 0.72 * summit);
       const x = Math.cos(ang) * rMid;
       const z = Math.sin(ang) * rMid;
       const yaw = yawTowardCenter(x, z);
       const yLedge = 0.12 + tier * TIER_H * scaleH;
       const bite = ruin > 0.58 && rand() < 0.42 + ruin * 0.4;
-      const collapsed = bite || rand() < (0.035 + tier * 0.012 + (1 - scaleH) * 0.2 + ruin * 0.08);
+      const collapsed = bite || rand() < (0.03 + tier * 0.01 + (1 - scaleH) * 0.18 + ruin * 0.08);
       const arc = (Math.PI * 2 * rMid) / n;
 
       if (aisleAt(ang)) {
@@ -295,36 +306,43 @@ export function buildColosseum({ mapHalf = 50, lowQuality = false } = {}) {
     }
   }
 
-  const placeCrowd = (pad, step) => {
+  const placeCrowd = (pad, step, rowOff) => {
     const nPeople = Math.max(1, Math.round(pad.arc / step));
+    let skip = 0;
     for (let p = 0; p < nPeople && spectators.length < MAX_SPECTATORS; p++) {
+      // Tight clumps with rare one-person gaps so the mob reads packed, not gridded.
+      if (skip > 0) { skip--; continue; }
+      if (rand() < 0.06) { skip = rand() < 0.35 ? 1 : 0; continue; }
       const t = nPeople === 1 ? 0.5 : (p + 0.5) / nPeople;
       const a2 = pad.ang + (t - 0.5) * (pad.arc / pad.rMid);
-      const jitterR = (rand() - 0.5) * 0.16;
+      const jitterR = rowOff + (rand() - 0.5) * 0.1;
       const px = Math.cos(a2) * (pad.rMid + jitterR);
       const pz = Math.sin(a2) * (pad.rMid + jitterR);
       spectators.push({
         x: px,
         y: pad.standY,
         z: pz,
-        yaw: yawTowardCenter(px, pz) + (rand() - 0.5) * 0.28,
-        lean: (rand() - 0.5) * 0.22,
-        hs: 0.86 + rand() * 0.3,
+        yaw: yawTowardCenter(px, pz) + (rand() - 0.5) * 0.32,
+        lean: (rand() - 0.5) * 0.26,
+        hs: 0.84 + rand() * 0.34,
         phase: rand() * Math.PI * 2,
-        shade: 0.5 + rand() * 0.38,
-        eyes: rand() < 0.028,
+        shade: 0.48 + rand() * 0.4,
+        eyes: rand() < 0.018,
       });
     }
   };
-  standPads.forEach((pad) => placeCrowd(pad, CROWD_STEP));
+  standPads.forEach((pad) => {
+    placeCrowd(pad, CROWD_STEP, -0.28);
+    placeCrowd(pad, CROWD_STEP * 1.04, 0.3);
+  });
   if (spectators.length < MAX_SPECTATORS) {
-    standPads.forEach((pad) => placeCrowd(pad, CROWD_STEP * 0.72));
+    standPads.forEach((pad) => placeCrowd(pad, CROWD_STEP * 0.78, 0.02));
   }
 
   const extraRubble = lowQuality ? 52 : 96;
   for (let i = 0; i < extraRubble; i++) {
     const ang = rand() * Math.PI * 2;
-    const r = INNER_R - 1.6 + rand() * (TIER_N * TIER_D + 3.2);
+    const r = INNER_R - 1.6 + rand() * (TIER_MAX * TIER_D + 3.2);
     const spill = caveaScale(ang) < 0.55 || sectorRuin(ang) > 0.55 || rand() < 0.4;
     pushRubble(
       Math.cos(ang) * r,
@@ -364,11 +382,13 @@ export function buildColosseum({ mapHalf = 50, lowQuality = false } = {}) {
   const attic = [];
   for (let i = 0; i < BAYS; i++) {
     const ang = (i / BAYS) * Math.PI * 2;
-    const scaleH = caveaScale(ang);
-    const ruin = sectorRuin(ang);
-    const breach = ruin > 0.72 && rand() < 0.62;
-    const sheared = !breach && (ruin > 0.48 || rand() < 0.16 + (1 - scaleH) * 0.28);
-    const collapsed = breach || sheared || rand() < 0.1 + (1 - scaleH) * 0.3;
+    const summit = summitWeight(ang);
+    const scaleH = Math.max(caveaScale(ang), 0.7 + 0.55 * summit);
+    const ruin = sectorRuin(ang) * (1 - 0.78 * summit);
+    const FACADE_R = facadeR(ang);
+    const breach = summit < 0.45 && ruin > 0.72 && rand() < 0.62;
+    const sheared = !breach && summit < 0.55 && (ruin > 0.48 || rand() < 0.16 + (1 - scaleH) * 0.28);
+    const collapsed = breach || sheared || (summit < 0.4 && rand() < 0.1 + (1 - scaleH) * 0.3);
     if (breach) {
       if (rand() < 0.45) {
         piers.push({
@@ -389,8 +409,10 @@ export function buildColosseum({ mapHalf = 50, lowQuality = false } = {}) {
       continue;
     }
 
-    const levels = collapsed ? 1 : scaleH > 0.72 && ruin < 0.4 ? 3 : scaleH > 0.42 ? 2 : 1;
-    const pierH = (sheared ? 2.4 + rand() * 2.8 : 4.1 * levels + 1.6 + rand() * 1.4) * (0.34 + 0.66 * scaleH);
+    const levels = summit > 0.55
+      ? (rand() < 0.22 ? 3 : 4)
+      : collapsed ? 1 : scaleH > 0.72 && ruin < 0.4 ? 3 : scaleH > 0.42 ? 2 : 1;
+    const pierH = (sheared ? 2.4 + rand() * 2.8 : 4.1 * levels + 1.6 + rand() * 1.4 + summit * 3.4) * (0.34 + 0.66 * scaleH);
     const x = Math.cos(ang) * FACADE_R;
     const z = Math.sin(ang) * FACADE_R;
     piers.push({
@@ -405,7 +427,8 @@ export function buildColosseum({ mapHalf = 50, lowQuality = false } = {}) {
 
     const ang2 = ((i + 1) / BAYS) * Math.PI * 2;
     const mid = ang + Math.PI / BAYS;
-    const bayW = (Math.PI * 2 * FACADE_R) / BAYS;
+    const midR = facadeR(mid);
+    const bayW = (Math.PI * 2 * midR) / BAYS;
     const archR = Math.min(1.55, bayW * 0.38);
     for (let lv = 0; lv < levels; lv++) {
       if (collapsed && rand() < 0.6) continue;
@@ -414,18 +437,18 @@ export function buildColosseum({ mapHalf = 50, lowQuality = false } = {}) {
       if (y + archR > pierH - 0.2) continue;
       const half = sheared && rand() < 0.55;
       arches.push({
-        x: Math.cos(mid) * FACADE_R,
+        x: Math.cos(mid) * midR,
         y,
-        z: Math.sin(mid) * FACADE_R,
+        z: Math.sin(mid) * midR,
         yaw: mid + Math.PI / 2,
         s: archR * (0.92 + rand() * 0.1),
         squash: half ? 0.55 + rand() * 0.18 : 0.92 + rand() * 0.12,
       });
       if (!half) {
         pushSnow(
-          Math.cos(mid) * FACADE_R,
+          Math.cos(mid) * midR,
           y + archR * 0.92,
-          Math.sin(mid) * FACADE_R,
+          Math.sin(mid) * midR,
           mid, archR * 1.15, 0.08, 0.42
         );
       }
@@ -447,9 +470,9 @@ export function buildColosseum({ mapHalf = 50, lowQuality = false } = {}) {
       pushSnow(x, ay + 0.55 * scaleH, z, ang, 1.4, 0.08, 0.9);
     } else if (rand() < 0.75) {
       pushRubble(
-        Math.cos(ang2) * (FACADE_R - 1.1),
+        Math.cos(ang2) * (facadeR(ang2) - 1.1),
         0.2 + rand() * 0.5,
-        Math.sin(ang2) * (FACADE_R - 1.1),
+        Math.sin(ang2) * (facadeR(ang2) - 1.1),
         0.7 + rand() * 1.5
       );
     }
@@ -526,9 +549,9 @@ export function buildColosseum({ mapHalf = 50, lowQuality = false } = {}) {
     const scaleH = caveaScale(ang);
     if (scaleH < 0.4 || sectorRuin(ang) > 0.7) continue;
     brazierSlots.push({
-      x: Math.cos(ang) * (FACADE_R - 0.9),
-      y: 2.2 + 7.2 * scaleH,
-      z: Math.sin(ang) * (FACADE_R - 0.9),
+      x: Math.cos(ang) * (facadeR(ang) - 0.9),
+      y: 2.2 + 7.2 * scaleH + summitWeight(ang) * 4.5,
+      z: Math.sin(ang) * (facadeR(ang) - 0.9),
     });
   }
   fillInstanced(brazierGeo, brazierMat, brazierSlots, (s, i, mesh) => {
@@ -624,6 +647,8 @@ export function buildColosseum({ mapHalf = 50, lowQuality = false } = {}) {
     rubble: rubbleSlots.length,
     snow: snowSlots.length,
     spectators: spectators.length,
+    baseTiers: TIER_N,
+    summitTiers: TIER_MAX,
     piers: piers.length,
     arches: arches.length,
     drawCalls:
