@@ -23,7 +23,7 @@ export function tokenProtocol(token) {
   return `token.${token}`;
 }
 
-export function createRoomClient({ url, matchId, getToken, onSnapshot, onEvent, onMatchResult, onStatus }) {
+export function createRoomClient({ url, matchId, getToken, onSnapshot, onEvent, onMatchResult, onStatus, onIntentSent }) {
   let ws = null;
   let closed = false;
   let reconnects = 0;
@@ -32,6 +32,8 @@ export function createRoomClient({ url, matchId, getToken, onSnapshot, onEvent, 
   let seq = 0;
   let lastIntent = null;
   let connected = false;
+  let rttMs = null;
+  const pendingPings = new Map();
 
   function emitStatus(s) { try { onStatus?.(s); } catch (_) {} }
 
@@ -45,9 +47,17 @@ export function createRoomClient({ url, matchId, getToken, onSnapshot, onEvent, 
     inputTimer = setInterval(() => {
       if (!lastIntent) return;
       seq += 1;
-      send({ type: "input", seq, ...lastIntent });
+      const intent = { ...lastIntent };
+      send({ type: "input", seq, ...intent });
+      try { onIntentSent?.(intent, performance.now()); } catch (_) {}
     }, INPUT_HZ_MS);
-    beatTimer = setInterval(() => send({ type: "ping", t: Date.now() }), HEARTBEAT_MS);
+    const ping = () => {
+      const t = performance.now();
+      pendingPings.set(t, t);
+      send({ type: "ping", t });
+    };
+    ping();
+    beatTimer = setInterval(ping, 1000);
   }
 
   function stopLoops() {
@@ -78,6 +88,16 @@ export function createRoomClient({ url, matchId, getToken, onSnapshot, onEvent, 
     ws.addEventListener("message", (evt) => {
       let msg;
       try { msg = JSON.parse(evt.data); } catch (_) { return; }
+      if (msg.type === "pong") {
+        const t0 = pendingPings.get(msg.t);
+        if (t0 != null) {
+          pendingPings.delete(msg.t);
+          const sample = performance.now() - t0;
+          // Smoothed round trip to the match server, used for reconciliation.
+          rttMs = rttMs == null ? sample : rttMs * 0.7 + sample * 0.3;
+        }
+        return;
+      }
       if (msg.type === "snapshot" || msg.type === "welcome") {
         onSnapshot?.(msg.snapshot || msg);
       } else if (msg.type === "event") {
@@ -112,6 +132,7 @@ export function createRoomClient({ url, matchId, getToken, onSnapshot, onEvent, 
   return {
     setIntent(intent) { lastIntent = intent; },
     isConnected() { return connected; },
+    getRtt() { return rttMs; },
     close() {
       closed = true;
       stopLoops();
