@@ -1036,13 +1036,27 @@ export function createArenaGame(options) {
       geo.computeVertexNormals();
       return geo;
     })();
-    // Cloth for flags flying toward -x: mirrored positions, SAME uvs, so the
-    // logo is never mirrored (a negative scale would flip the texture).
+    // Cloth for flags flying toward -x: mirror X, flip U so the logo stays
+    // un-mirrored from the camera-facing (+z) side, reverse triangle winding,
+    // and recompute normals so the front face is properly lit toward the camera.
     const flagClothGeoNeg = (() => {
       const g = flagClothGeo.clone();
       const p = g.getAttribute("position");
-      for (let i = 0; i < p.count; i++) p.setX(i, -p.getX(i));
+      const uv = g.getAttribute("uv");
+      for (let i = 0; i < p.count; i++) {
+        p.setX(i, -p.getX(i));
+        uv.setX(i, 1 - uv.getX(i));
+      }
       p.needsUpdate = true;
+      uv.needsUpdate = true;
+      const idx = g.getIndex();
+      for (let i = 0; i < idx.count; i += 3) {
+        const b = idx.getX(i + 1);
+        idx.setX(i + 1, idx.getX(i + 2));
+        idx.setX(i + 2, b);
+      }
+      idx.needsUpdate = true;
+      g.computeVertexNormals();
       return g;
     })();
     // Shared dark woven flag field with a gold hem (matches the GULAG banners).
