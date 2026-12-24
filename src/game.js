@@ -1126,9 +1126,8 @@ export function createArenaGame(options) {
       cloth.position.set(dir * 0.2, FLAG_POLE_H - 0.35 - FLAG_H / 2, 0);
       grp.add(cloth);
       [pole, cloth].forEach((m) => { m.castShadow = false; m.receiveShadow = false; });
-      const TILT = 0.35;
-      if (wall === "north") { grp.position.set(along, WALL_LOW, -WMID); grp.rotation.y = TILT; }
-      else { grp.position.set(-WMID, WALL_LOW, along); grp.rotation.y = Math.PI / 2 - TILT; } // west
+      if (wall === "north") { grp.position.set(along, WALL_LOW, -WMID); grp.rotation.y = 0; }
+      else { grp.position.set(-WMID, WALL_LOW, along); grp.rotation.y = Math.PI / 2; } // west
       rampart.add(grp);
     };
     // One Solana flag (north) and one pump.fun flag (west), a symmetric pair on
