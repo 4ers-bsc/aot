@@ -330,6 +330,8 @@ async function isUnderMaintenance() {
 // every other overlay (incl. the ops dashboard) so no game button or shortcut
 // works while the arena is down.
 function showMaintenance() {
+  const loadingVideo = document.getElementById("loadingBgVideo");
+  if (loadingVideo) loadingVideo.pause();
   document.getElementById("appLoading")?.remove();
   if (document.getElementById("maintenanceOverlay")) return;
   const el = document.createElement("div");
@@ -961,7 +963,12 @@ async function init() {
   if (fillEl) { fillEl.style.transition = "width 0.25s ease"; fillEl.style.width = "100%"; }
   if (statusEl) statusEl.textContent = "Ready";
   setTimeout(() => {
-    if (loadingEl) { loadingEl.classList.add("fade-out"); setTimeout(() => loadingEl.remove(), 500); }
+    if (loadingEl) {
+      const loadingVideo = document.getElementById("loadingBgVideo");
+      if (loadingVideo) loadingVideo.pause();
+      loadingEl.classList.add("fade-out");
+      setTimeout(() => loadingEl.remove(), 500);
+    }
   }, 350);
 }
 

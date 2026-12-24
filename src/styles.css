@@ -3007,7 +3007,8 @@ body.in-game .log-feed { left: 70px; }
   display: flex;
   align-items: center;
   justify-content: center;
-  background: radial-gradient(ellipse at center, #211314 0%, #11090a 60%, #040202 100%);
+  overflow: hidden;
+  background: #040202;
   transition: opacity 0.5s ease;
 }
 
@@ -3016,7 +3017,29 @@ body.in-game .log-feed { left: 70px; }
   pointer-events: none;
 }
 
+.app-loading-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.app-loading-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse at center, rgba(4, 2, 2, 0.42) 0%, rgba(4, 2, 2, 0.18) 42%, rgba(4, 2, 2, 0.08) 70%),
+    linear-gradient(180deg, rgba(4, 2, 2, 0.28) 0%, rgba(4, 2, 2, 0.06) 28%, rgba(4, 2, 2, 0.22) 100%);
+}
+
 .app-loading-inner {
+  position: relative;
+  z-index: 2;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -3077,7 +3100,8 @@ body.in-game .log-feed { left: 70px; }
   font-size: clamp(0.7rem, 1.4vw, 0.9rem);
   letter-spacing: 0.22em;
   text-transform: uppercase;
-  color: rgba(255, 255, 255, 0.35);
+  color: rgba(255, 255, 255, 0.62);
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.75);
   margin-bottom: 36px;
 }
 
@@ -3105,7 +3129,8 @@ body.in-game .log-feed { left: 70px; }
   font-size: 0.72rem;
   letter-spacing: 0.18em;
   text-transform: uppercase;
-  color: rgba(255, 255, 255, 0.3);
+  color: rgba(255, 255, 255, 0.55);
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.75);
 }
 
 /* ===== GL HF FIGHT banner ===== */

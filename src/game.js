@@ -715,13 +715,13 @@ export function createArenaGame(options) {
       const c = document.createElement("canvas");
       c.width = c.height = 256;
       const g = c.getContext("2d");
-      const rad = g.createRadialGradient(128, 128, 6, 128, 128, 126);
-      // Broad core and a long penumbra so wall lamps throw a wide wash
-      // instead of a tight circular hotspot on the snow.
-      rad.addColorStop(0, "rgba(255,214,132,0.52)");
-      rad.addColorStop(0.2, "rgba(255,190,92,0.38)");
-      rad.addColorStop(0.46, "rgba(255,162,68,0.2)");
-      rad.addColorStop(0.74, "rgba(255,140,50,0.07)");
+      const rad = g.createRadialGradient(128, 128, 4, 128, 128, 126);
+      // Soft core with a controlled penumbra: wider than the old pinprick
+      // hotspot, but kept short of flooding the whole yard.
+      rad.addColorStop(0, "rgba(255,210,124,0.64)");
+      rad.addColorStop(0.2, "rgba(255,184,84,0.4)");
+      rad.addColorStop(0.46, "rgba(255,154,60,0.18)");
+      rad.addColorStop(0.74, "rgba(255,134,46,0.055)");
       rad.addColorStop(1, "rgba(255,120,32,0)");
       g.fillStyle = rad;
       g.fillRect(0, 0, 256, 256);
@@ -731,19 +731,19 @@ export function createArenaGame(options) {
     })();
     const washMat = new THREE.MeshBasicMaterial({
       map: softGlowTex, transparent: true, blending: THREE.AdditiveBlending,
-      depthWrite: false, opacity: 0.46, side: THREE.DoubleSide,
+      depthWrite: false, opacity: 0.52, side: THREE.DoubleSide,
       polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
     });
     const poolMat = new THREE.MeshBasicMaterial({
       map: softGlowTex, transparent: true, blending: THREE.AdditiveBlending,
-      depthWrite: false, opacity: 0.34, side: THREE.DoubleSide,
+      depthWrite: false, opacity: 0.4, side: THREE.DoubleSide,
       polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
     });
     // Shared wash/pool geos: sconces reuse these instead of allocating a
     // CircleGeometry per fixture. The wall wash is a plane kept above the
     // snow so it never slices the floor into a hard diagonal seam.
-    const washGeo = new THREE.PlaneGeometry(7.6, 3.28);
-    const poolGeo = new THREE.CircleGeometry(7.8, 36);
+    const washGeo = new THREE.PlaneGeometry(5.3, 3.05);
+    const poolGeo = new THREE.CircleGeometry(6.1, 36);
     const placeSconce = (x, z, ix, iz) => {
       const yaw = Math.atan2(ix, iz);
       const mountX = x + ix * 0.08;
@@ -769,7 +769,7 @@ export function createArenaGame(options) {
       wallLightObjs.push(strip);
 
       const wash = new THREE.Mesh(washGeo, washMat);
-      wash.position.set(x + ix * 0.1, 1.72, z + iz * 0.1);
+      wash.position.set(x + ix * 0.1, 1.62, z + iz * 0.1);
       wash.rotation.y = yaw;
       rampart.add(wash);
       wallLightObjs.push(wash);
@@ -779,9 +779,9 @@ export function createArenaGame(options) {
       // elongated wash rather than a small round dot.
       const pool = new THREE.Mesh(poolGeo, poolMat);
       pool.rotation.x = -Math.PI / 2;
-      if (iz !== 0) pool.scale.set(1.32, 0.94, 1);
-      else pool.scale.set(0.94, 1.32, 1);
-      pool.position.set(x + ix * 3.8, 0.038, z + iz * 3.8);
+      if (iz !== 0) pool.scale.set(1.16, 0.97, 1);
+      else pool.scale.set(0.97, 1.16, 1);
+      pool.position.set(x + ix * 3.15, 0.038, z + iz * 3.15);
       rampart.add(pool);
       wallLightObjs.push(pool);
     };
@@ -792,7 +792,7 @@ export function createArenaGame(options) {
       placeSconce(MAP_HALF, t, -1, 0);
     }
     [[0, -MAP_HALF + 2.4], [0, MAP_HALF - 2.4], [-MAP_HALF + 2.4, 0], [MAP_HALF - 2.4, 0]].forEach(([x, z]) => {
-      const flood = new THREE.PointLight(0xffb15a, LOW_QUALITY ? 0.78 : 1.12, 56, 1.08);
+      const flood = new THREE.PointLight(0xffb15a, LOW_QUALITY ? 0.92 : 1.32, 46, 1.26);
       flood.position.set(x, 2.2, z);
       rampart.add(flood);
       wallLightObjs.push(flood);
@@ -1152,7 +1152,7 @@ export function createArenaGame(options) {
       wallLightObjs.push(strip);
 
       const wash = new THREE.Mesh(washGeo, washMat);
-      wash.scale.set(Math.max(1.15, w * 0.09), 1.35, 1);
+      wash.scale.set(Math.max(1.0, w * 0.07), 1.15, 1);
       wash.position.copy(origin).addScaledVector(inward, 0.2);
       wash.rotation.y = yaw;
       rampart.add(wash);
@@ -1160,14 +1160,14 @@ export function createArenaGame(options) {
 
       const pool = new THREE.Mesh(poolGeo, poolMat);
       pool.rotation.x = -Math.PI / 2;
-      if (wall === "north") pool.scale.set(1.38, 0.96, 1);
-      else pool.scale.set(0.96, 1.38, 1);
-      pool.position.copy(origin).addScaledVector(inward, 4.0);
+      if (wall === "north") pool.scale.set(1.18, 0.97, 1);
+      else pool.scale.set(0.97, 1.18, 1);
+      pool.position.copy(origin).addScaledVector(inward, 3.5);
       pool.position.y = 0.038;
       rampart.add(pool);
       wallLightObjs.push(pool);
 
-      const light = new THREE.PointLight(0xffb15a, LOW_QUALITY ? 0.78 : 1.12, 52, 1.08);
+      const light = new THREE.PointLight(0xffb15a, LOW_QUALITY ? 0.92 : 1.32, 42, 1.26);
       light.position.copy(lampPos).addScaledVector(inward, 0.7);
       rampart.add(light);
       wallLightObjs.push(light);
