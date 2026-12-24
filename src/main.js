@@ -15,12 +15,15 @@ import { initAdmin } from "./admin.js";
 import "./mobile-zoom-guard.js";
 import { APPEARANCE_PRESETS, SKIN_IDS, normalizeSkin } from "./appearance.js";
 import { createRoomClient, gameServerUrl } from "./net/roomClient.js";
+import { GULAG_TOKEN, DEXSCREENER_URL } from "./gulag-token.js";
+import { initGulagChart } from "./gulag-chart.js";
 
 mountViews();
 initHomeAnimations();
 // First-visit walkthrough — shows once when the home page loads (reveals after
 // the boot splash lifts) and can be permanently dismissed via "Don't show again".
 initHomeTutorial();
+initGulagChart();
 
 const SUPABASE_URL =
   import.meta.env?.VITE_SUPABASE_URL?.trim() || "https://sajvismyvcgaszjcafcr.supabase.co";
@@ -31,22 +34,11 @@ const SIGN_IN_STATEMENT = "Sign in to The Gulag to play realtime PvP duels.";
 
 // ---------------------------------------------------------------------------
 // $GULAG Tokenomics constants
-// Fill in GULAG_TOKEN (the SPL token mint address) and ESCROW_WALLET (the
-// escrow's Solana account address) after creating the SPL token on Solana +
-// generating the escrow keypair. The network (mainnet-beta) these live on is
+// GULAG_TOKEN (the SPL token mint) lives in gulag-token.js so the live chart
+// widget and the rest of the client share one mint. ESCROW_WALLET is the
+// escrow's Solana account address. The network (mainnet-beta) these live on is
 // defined in network.js. Both are base58 Solana addresses.
 // ---------------------------------------------------------------------------
-// $GULAG SPL token mint (base58). Read from VITE_GULAG_TOKEN, then the
-// pre-rebrand VITE_FIGHT10_TOKEN, then the legacy VITE_FIGHT10_MINT name the
-// earlier Solana build used (the Eth→Solana
-// round-trip renamed the var; a deployment still setting the old name would
-// otherwise fall through to the placeholder and hide the balance entirely),
-// then the live mint as a built-in default so the client always has a real mint
-// even with no env configured. A base58 mint is public, so shipping it is safe.
-const GULAG_TOKEN     = import.meta.env?.VITE_GULAG_TOKEN?.trim()
-  || import.meta.env?.VITE_FIGHT10_TOKEN?.trim()
-  || import.meta.env?.VITE_FIGHT10_MINT?.trim()
-  || "3RgkLMuUGX9vcNp4SbxTmMDBDmn4fRrEAobMhWZWpump";
 const ESCROW_WALLET   = import.meta.env?.VITE_ESCROW_WALLET?.trim()  || "<ESCROW_WALLET_ADDRESS>";
 // SPL token decimals. Pump.fun mints (this token's launchpad) always use 6, so
 // 6 is the default. This is only the SEED value: resolveTokenDecimals() reads
@@ -1635,15 +1627,6 @@ const BUY_GULAG_URL =
   (GULAG_TOKEN.startsWith("<")
     ? NETWORK.explorerBase
     : `${NETWORK.explorerBase}/token/${GULAG_TOKEN}`);
-
-// DEX Screener page for $GULAG — override with VITE_DEXSCREENER_URL; defaults
-// to the token's DEX Screener page once the mint is configured, the DEX Screener
-// home before launch.
-const DEXSCREENER_URL =
-  import.meta.env?.VITE_DEXSCREENER_URL?.trim() ||
-  (GULAG_TOKEN.startsWith("<")
-    ? "https://dexscreener.com"
-    : `https://dexscreener.com/solana/${GULAG_TOKEN}`);
 
 // "Not enough $GULAG" popup with a buy link. haveTokens (optional) is the
 // wallet's current balance in whole tokens, shown for context.
