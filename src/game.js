@@ -13,6 +13,7 @@ import { APPEARANCE_PRESETS, skinKey } from "./appearance.js";
 import { WALL_THEME } from "./wallThemes.js";
 import { getSnowPack, warmSnowPacks } from "./snowStyles.js";
 import { buildOuterTerrain } from "./outerTerrain.js";
+import { buildColosseum, COLOSSEUM_OUTER_R } from "./colosseum.js";
 import { initSfx, setSfxEnabled, playSfx, setWaterLoop } from "./sound.js";
 import { generateArena } from "../shared/sim/arena.js";
 import { createInputLog, predictFromSnapshot } from "./net/prediction.js";
@@ -269,8 +270,16 @@ export function createArenaGame(options) {
 
   // Greyish snowy ground + sparse low-poly mountains/terrain outside the arena.
   // Two static meshes = two extra draw calls; see outerTerrain.js.
-  const outerTerrain = buildOuterTerrain({ mapHalf: MAP_HALF, ledgeOut: MAP_HALF + 3.2 }); // 3.2 = LEDGE_W
+  // Keep-out clears the ruined Colosseum rim so peaks never punch through the cavea.
+  const outerTerrain = buildOuterTerrain({
+    mapHalf: MAP_HALF, ledgeOut: MAP_HALF + 3.2, keepOut: COLOSSEUM_OUTER_R + 8,
+  }); // 3.2 = LEDGE_W
   scene.add(outerTerrain);
+
+  // Circular ruined mega-amphitheatre around the square fighting yard. Built
+  // once (not in generateMap) so map RNG / collision stay identical.
+  const colosseum = buildColosseum({ mapHalf: MAP_HALF, lowQuality: LOW_QUALITY });
+  scene.add(colosseum);
 
   const snowAnisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
   function applySnowStyle() {
@@ -4011,6 +4020,7 @@ export function createArenaGame(options) {
     recentBlasts.set(key, now);
     playSfx("frag");
     camShake = Math.max(camShake, 0.32);
+    colosseum.userData.cheer?.();
     spawnHitBurst(tx, tz, true);
     const blastR = WEAPONS.frag.blastRadius;
     const flashGeo = new THREE.SphereGeometry(blastR, 8, 6);
@@ -4250,6 +4260,7 @@ export function createArenaGame(options) {
   }
   function killFighter(f) {
     playSfx("dead");
+    colosseum.userData.cheer?.();
     f.dead = true;
     f.moving = false;
     f.deadTimer = f.isPlayer ? 1.8 : 2.2;
@@ -5349,6 +5360,7 @@ export function createArenaGame(options) {
 
     // Animated arena-side effects (frozen aurora hue-shift, snow-sparkle)
     for (const fx of wallFX) fx(t, dt);
+    colosseum.userData.update?.(t, dt, settings.animations);
 
     // River fish — glide along the curve, drift across lanes, wiggle the nose
     for (const F of riverFish) {

@@ -47,7 +47,7 @@ const OUTER_BLACKISH_TERRAIN = "#22262e";
 const SNOW_Y = -0.8;        // below the ledge underside (-0.5) and the arena floor (0)
 const FIELD_HALF = 520;     // extends well past anything the camera can see
 
-export function buildOuterTerrain({ mapHalf = 50, ledgeOut = 53.2 } = {}) {
+export function buildOuterTerrain({ mapHalf = 50, ledgeOut = 53.2, keepOut = 0 } = {}) {
   const rand = mulberry32(20261224);
   const mapWorld = mapHalf * 2;
   const group = new THREE.Group();
@@ -192,14 +192,16 @@ export function buildOuterTerrain({ mapHalf = 50, ledgeOut = 53.2 } = {}) {
 
   // Hand-placed, natural scatter (deterministic). Coordinates are world units;
   // the ledge outer edge is at ledgeOut (~53). Everything keeps clear of the
-  // walls so an open band of greyish snow surrounds the arena.
+  // walls and the ruined Colosseum rim so peaks never punch through the cavea.
   // Each entry: [kind, x, z, radius, height(, extra)]
   const placed = [];
   const counts = { mountains: 0, outcrops: 0, mounds: 0 };
+  const clearR = Math.max(ledgeOut + 6, keepOut);
   function add(kind, x, z, radius, height, sides) {
-    // Never let terrain creep onto the ledge / arena.
+    // Never let terrain creep onto the ledge / arena / Colosseum.
     const cheb = Math.max(Math.abs(x), Math.abs(z));
     if (cheb - radius < ledgeOut + 6) return;
+    if (Math.hypot(x, z) - radius < clearR) return;
     if (kind === "peak") { peak(x, z, radius, height, sides || 6); counts.mountains++; }
     else if (kind === "rock") { outcrop(x, z, radius, height); counts.outcrops++; }
     else { mound(x, z, radius, height); counts.mounds++; }
