@@ -6,6 +6,7 @@
 <meta name="gulag-e2e-check" content="pr-pipeline-test-2026-12-23" />
 <title>The Gulag — Last One Standing</title>
 <link rel="icon" type="image/png" href="/logo.png" />
+<link rel="preload" href="/gulag_earth_zoom_v5.mp4" as="video" type="video/mp4" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Black+Ops+One&family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=Oswald:wght@400;500;600;700&family=Rajdhani:wght@500;600;700&display=swap" rel="stylesheet" />
@@ -63,6 +64,22 @@
       <div id="views-root"></div>
 
     </main>
+  </div>
+
+  <!-- Homepage intro: preloaded during the boot splash, played once after it. -->
+  <div class="home-intro" id="homeIntro" aria-hidden="true">
+    <video
+      class="home-intro-video"
+      id="homeIntroVideo"
+      playsinline
+      webkit-playsinline
+      preload="auto"
+      disablepictureinpicture
+      aria-hidden="true"
+    >
+      <source src="/gulag_earth_zoom_v5.mp4" type="video/mp4" />
+    </video>
+    <button class="home-intro-skip" type="button">SKIP</button>
   </div>
 
   <!-- App loading splash -->
@@ -154,7 +171,9 @@
       // and only report if the splash is still up (i.e. init() never finished).
       function deferFail(event) {
         // A missing/blocked background clip should not look like a failed boot.
-        if (event && event.target && event.target.id === "loadingBgVideo") return;
+        var failed = event && event.target;
+        if (failed && (failed.id === "loadingBgVideo" || failed.id === "homeIntroVideo")) return;
+        if (failed && failed.parentNode && failed.parentNode.id === "homeIntroVideo") return;
         setTimeout(function () { bootFail("Failed to start — check your connection and retry."); }, 4000);
       }
       window.addEventListener("error", deferFail, true);

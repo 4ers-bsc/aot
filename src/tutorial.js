@@ -1,3 +1,5 @@
+import { whenLandingReady } from "./intro-video.js";
+
 // First-visit home tutorial.
 //
 // A short, multi-step guided walkthrough shown once when the home page first
@@ -90,20 +92,7 @@ export function initHomeTutorial({ force = false } = {}) {
 
   render(0);
 
-  // Reveal once the boot splash has lifted so the tutorial isn't stacked on top
-  // of the loading screen. If the splash is already gone, show right away.
-  const splash = document.getElementById("appLoading");
-  const show = () => overlay.classList.add("show");
-  if (!splash || splash.classList.contains("fade-out") || !splash.isConnected) {
-    show();
-  } else {
-    const watch = new MutationObserver(() => {
-      if (!splash.isConnected || splash.classList.contains("fade-out")) {
-        watch.disconnect();
-        show();
-      }
-    });
-    watch.observe(splash, { attributes: true, attributeFilter: ["class"] });
-    watch.observe(document.body, { childList: true });
-  }
+  // Reveal once the boot splash and intro clip have lifted so the tutorial
+  // isn't stacked on top of the loading screen or the earth-zoom overlay.
+  whenLandingReady(() => overlay.classList.add("show"));
 }

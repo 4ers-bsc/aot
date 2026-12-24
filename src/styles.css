@@ -2999,6 +2999,77 @@ body.in-game .log-feed { left: 70px; }
   }
 }
 
+/* ===== Homepage intro (after splash, before landing) ===== */
+html.home-intro-active,
+body.home-intro-active {
+  overflow: hidden;
+}
+
+.home-intro {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  z-index: 199;
+  overflow: hidden;
+  background: #000;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.8s ease;
+}
+
+.home-intro.is-active {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.home-intro.is-fading {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.home-intro.is-skipping {
+  transition-duration: 0.18s;
+}
+
+.home-intro-video {
+  position: absolute;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  object-fit: cover;
+  background: #000;
+  pointer-events: none;
+}
+
+.home-intro-skip {
+  position: absolute;
+  right: calc(16px + env(safe-area-inset-right, 0px));
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  z-index: 2;
+  padding: 6px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.28);
+  color: rgba(255, 255, 255, 0.62);
+  font-family: var(--font-head);
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  cursor: pointer;
+}
+
+.home-intro-skip:hover,
+.home-intro-skip:focus-visible {
+  color: rgba(255, 255, 255, 0.92);
+  border-color: rgba(255, 255, 255, 0.45);
+  outline: none;
+}
+
 /* ===== App loading overlay ===== */
 .app-loading {
   position: fixed;

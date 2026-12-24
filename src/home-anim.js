@@ -1,3 +1,5 @@
+import { whenLandingReady } from "./intro-video.js";
+
 // Homescreen animations — entrance reveals + scroll effects.
 //
 // Below the fold, the landing sections are a pinned scroll story (.story,
@@ -149,23 +151,12 @@ export function initHomeAnimations() {
     })(t0);
   }
 
-  // -- First entrance: wait for the loading splash to lift ------------------
+  // -- First entrance: wait for the loading splash and intro clip to lift --
   // main.js fades the splash by adding .fade-out and then removes the node;
-  // start the sweep on whichever we see first. If the splash is already gone
-  // (or was never there), start immediately.
-  const splash = document.getElementById("appLoading");
-  if (!splash || splash.classList.contains("fade-out")) {
-    startSweep();
-  } else {
-    const splashWatch = new MutationObserver(() => {
-      if (!splash.isConnected || splash.classList.contains("fade-out")) {
-        splashWatch.disconnect();
-        startSweep();
-      }
-    });
-    splashWatch.observe(splash, { attributes: true, attributeFilter: ["class"] });
-    splashWatch.observe(document.body, { childList: true });
-  }
+  // the earth-zoom intro (when it plays) covers the homepage until it fades.
+  // Start the sweep once both are gone so the entrance isn't wasted behind
+  // the overlay. If neither overlay is present, start immediately.
+  whenLandingReady(startSweep);
 
   // -- Replay when the home screen comes back --------------------------------
   // A match (body.in-game) display:none's the home chrome; replay the entrance
