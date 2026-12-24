@@ -66,7 +66,8 @@ echo "==> applying auth shim + supabase/fresh_setup.sql + helpers"
 
 echo "==> running cases"
 pass=0 fail=0
-for f in "$CASES"/*.sql; do
+for f in "$CASES"/*.sql "$ROOT"/supabase/tests/*.sql; do
+  [ -f "$f" ] || continue
   name="$(basename "$f" .sql)"
   if out="$("${PSQL[@]}" -d "$DB" -f "$f" 2>&1)"; then
     echo "PASS  $name"

@@ -2,6 +2,8 @@
 // Used only when VITE_GAME_SERVER_URL is set. Fallback / demo never import-call
 // this path.
 
+import { PROTOCOL_VERSION } from "../../shared/sim/constants.js";
+
 const INPUT_HZ_MS = 50;
 const HEARTBEAT_MS = 5000;
 const RECONNECT_MS = 800;
@@ -23,7 +25,7 @@ export function tokenProtocol(token) {
   return `token.${token}`;
 }
 
-export function createRoomClient({ url, matchId, getToken, onSnapshot, onEvent, onMatchResult, onStatus, onIntentSent }) {
+export function createRoomClient({ url, matchId, getToken, onSnapshot, onEvent, onMatchResult, onStatus, onIntentSent, onProtocolMismatch }) {
   let ws = null;
   let closed = false;
   let reconnects = 0;
@@ -98,7 +100,16 @@ export function createRoomClient({ url, matchId, getToken, onSnapshot, onEvent, 
         }
         return;
       }
-      if (msg.type === "snapshot" || msg.type === "welcome") {
+      if (msg.type === "welcome") {
+        const serverVer = msg.protocolVersion;
+        if (serverVer !== PROTOCOL_VERSION) {
+          console.warn(
+            `[gulag] match protocol mismatch: client=${PROTOCOL_VERSION} server=${serverVer ?? "missing"}. Reload to pick up the latest client.`,
+          );
+          try { onProtocolMismatch?.({ client: PROTOCOL_VERSION, server: serverVer ?? null }); } catch (_) {}
+        }
+        onSnapshot?.(msg.snapshot || msg);
+      } else if (msg.type === "snapshot") {
         onSnapshot?.(msg.snapshot || msg);
       } else if (msg.type === "event") {
         onEvent?.(msg.event);
@@ -145,3 +156,5 @@ export function createRoomClient({ url, matchId, getToken, onSnapshot, onEvent, 
 export function gameServerUrl() {
   return (typeof import.meta !== "undefined" && import.meta.env?.VITE_GAME_SERVER_URL?.trim()) || "";
 }
+
+export { PROTOCOL_VERSION };

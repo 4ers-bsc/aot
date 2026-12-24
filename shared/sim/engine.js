@@ -358,7 +358,19 @@ export class MatchSimulation {
     p.cd[w.id] = w.cd;
     p.facing = Math.atan2(target.x - p.x, target.z - p.z);
 
-    if (ct > 0) this.events.push({ type: "shot", id: p.id, targetId: target.id, weapon: w.id });
+    // Pistol and sniper both emit `shot` so clients can draw tracers / muzzle
+    // flashes for every ranged attack, including misses blocked by LOS.
+    this.events.push({
+      type: "shot",
+      id: p.id,
+      targetId: target.id,
+      weapon: w.id,
+      x: +p.x.toFixed(3),
+      z: +p.z.toFixed(3),
+      tx: +target.x.toFixed(3),
+      tz: +target.z.toFixed(3),
+      facing: +p.facing.toFixed(3),
+    });
     if (losBlocked(this.arena, p.x, p.z, target.x, target.z)) return;
 
     let dmg = this._rollDamage(w);

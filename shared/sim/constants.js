@@ -27,6 +27,10 @@ export const TICK_DT = 1 / TICK_HZ; // 50ms
 export const TICK_MS = 50;
 export const DISCONNECT_GRACE_SEC = 15;
 
+// Wire protocol between the browser client and the Cloudflare match Worker.
+// Bump when welcome / snapshot / event / input shapes change incompatibly.
+export const PROTOCOL_VERSION = 1;
+
 // Matches src/game.js combat-feel dash: 7.2 units over 0.16s, 3.5s cooldown.
 export const DASH_DIST = 7.2;
 export const DASH_DURATION = 0.16;

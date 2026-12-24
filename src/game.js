@@ -3666,18 +3666,102 @@ export function createArenaGame(options) {
     player.facing = Math.atan2(dashDx, dashDz);
     player.attackTarget = null;
     pendingSniper = null;
-    spawnDashTrail();
+    spawnDashTrail(player);
+    playDashSfx();
+    lastLocalDashAt = performance.now();
     if (authoritative) authDashPulse = 4;
   }
-  function spawnDashTrail() {
+  function spawnDashTrail(f = player) {
+    const src = f?.group || player.group;
     const mesh = new THREE.Mesh(
       new THREE.RingGeometry(0.35, 0.7, 16),
       new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.7, side: THREE.DoubleSide })
     );
     mesh.rotation.x = -Math.PI / 2;
-    mesh.position.set(player.group.position.x, 0.08, player.group.position.z);
+    mesh.position.set(src.position.x, 0.08, src.position.z);
     scene.add(mesh);
     dashTrails.push({ mesh, t: 0 });
+  }
+  function playDashSfx() { tone(220, 0.08, "sawtooth", 0.035); }
+  const muzzleFlashes = [];
+  function spawnMuzzleFlash(att) {
+    if (!att?.group) return;
+    const fx = Math.sin(att.facing), fz = Math.cos(att.facing);
+    const flash = new THREE.Mesh(
+      new THREE.SphereGeometry(0.22, 6, 5),
+      new THREE.MeshBasicMaterial({ color: 0xfff2a8, transparent: true, opacity: 0.95 })
+    );
+    flash.position.set(att.group.position.x + fx * 0.85, 1.5 * CHAR_SCALE, att.group.position.z + fz * 0.85);
+    scene.add(flash);
+    muzzleFlashes.push({ mesh: flash, t: 0 });
+  }
+  function updateMuzzleFlashes(dt) {
+    for (let i = muzzleFlashes.length - 1; i >= 0; i--) {
+      const fl = muzzleFlashes[i];
+      fl.t += dt;
+      fl.mesh.material.opacity = Math.max(0, 0.95 * (1 - fl.t / 0.08));
+      fl.mesh.scale.setScalar(1 + fl.t * 8);
+      if (fl.t >= 0.08) {
+        scene.remove(fl.mesh);
+        disposeObject3D(fl.mesh);
+        muzzleFlashes.splice(i, 1);
+      }
+    }
+  }
+  const slashFx = [];
+  function spawnSlash(f) {
+    if (!f?.group) return;
+    const mesh = new THREE.Mesh(
+      new THREE.RingGeometry(0.45, 1.15, 12, 1, 0, Math.PI * 0.9),
+      new THREE.MeshBasicMaterial({ color: 0xffe6a8, transparent: true, opacity: 0.85, side: THREE.DoubleSide })
+    );
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.rotation.z = -f.facing;
+    mesh.position.set(f.group.position.x, 0.9 * CHAR_SCALE, f.group.position.z);
+    scene.add(mesh);
+    slashFx.push({ mesh, t: 0 });
+  }
+  function updateSlashFx(dt) {
+    for (let i = slashFx.length - 1; i >= 0; i--) {
+      const s = slashFx[i];
+      s.t += dt;
+      s.mesh.material.opacity = Math.max(0, 0.85 * (1 - s.t / 0.18));
+      s.mesh.scale.setScalar(1 + s.t * 2.4);
+      if (s.t >= 0.18) {
+        scene.remove(s.mesh);
+        disposeObject3D(s.mesh);
+        slashFx.splice(i, 1);
+      }
+    }
+  }
+  let lastLocalShotAt = 0;
+  let lastLocalSwingAt = 0;
+  let lastLocalDashAt = 0;
+  let lastLocalGrenadeAt = 0;
+  const recentBlasts = new Map();
+  function spawnGrenadeBlast(tx, tz) {
+    const key = `${Number(tx).toFixed(1)},${Number(tz).toFixed(1)}`;
+    const now = performance.now();
+    if (recentBlasts.has(key) && now - recentBlasts.get(key) < 800) return;
+    recentBlasts.set(key, now);
+    playSfx("frag");
+    camShake = Math.max(camShake, 0.32);
+    spawnHitBurst(tx, tz, true);
+    const blastR = WEAPONS.frag.blastRadius;
+    const flashGeo = new THREE.SphereGeometry(blastR, 8, 6);
+    const flashMat = new THREE.MeshBasicMaterial({ color: 0xff8800, transparent: true, opacity: 0.75 });
+    const flash = new THREE.Mesh(flashGeo, flashMat);
+    flash.position.set(tx, 1, tz);
+    scene.add(flash);
+    explosions.push({ mesh: flash, t: 0 });
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.4, blastR, 24),
+      new THREE.MeshBasicMaterial({ color: 0xffcc66, transparent: true, opacity: 0.7, side: THREE.DoubleSide })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(tx, 0.12, tz);
+    scene.add(ring);
+    explosions.push({ mesh: ring, t: 0 });
   }
   function updateDash(dt) {
     if (dashCd > 0) dashCd = Math.max(0, dashCd - dt);
@@ -3721,6 +3805,8 @@ export function createArenaGame(options) {
     // network opponent's mirrored attack — so gun audio lives in a single spot.
     // Each gun gets its own report: pistol → pistol, sniper → sniper.
     playSfx(weapon?.id === "sniper" ? "sniper" : "pistol");
+    spawnMuzzleFlash(att);
+    if (att === player) lastLocalShotAt = performance.now();
     const bulletSize  = weapon?.bulletSize  ?? 0.13;
     const bulletSpeed = weapon?.bulletSpeed ?? 46;
     const bGroup = new THREE.Group();
@@ -3770,6 +3856,7 @@ export function createArenaGame(options) {
     mesh.position.set(sx, 1.3, sz);
     scene.add(mesh);
     grenades.push({ mesh, att, sx, sz, tx, tz, elapsed: 0, duration, phase: "flying", fuseTimer: 0, dmg, deal: att === player });
+    if (att === player) lastLocalGrenadeAt = performance.now();
   }
   function updateGrenades(dt) {
     for (let i = grenades.length - 1; i >= 0; i--) {
@@ -3788,9 +3875,7 @@ export function createArenaGame(options) {
         g.mesh.visible = (Math.floor(g.fuseTimer * 10) % 2 === 0);
         if (g.fuseTimer >= 1.0) {
           // AOE explosion
-          playSfx("frag");
-          camShake = Math.max(camShake, 0.32);
-          spawnHitBurst(g.tx, g.tz, true);
+          spawnGrenadeBlast(g.tx, g.tz);
           const blastR = WEAPONS.frag.blastRadius;
           const allFighters = [player, ...foeList()];
           for (const f of allFighters) {
@@ -3809,13 +3894,6 @@ export function createArenaGame(options) {
               }
             }
           }
-          // Explosion flash
-          const flashGeo = new THREE.SphereGeometry(blastR, 8, 6);
-          const flashMat = new THREE.MeshBasicMaterial({ color: 0xff8800, transparent: true, opacity: 0.75 });
-          const flash = new THREE.Mesh(flashGeo, flashMat);
-          flash.position.set(g.tx, 1, g.tz);
-          scene.add(flash);
-          explosions.push({ mesh: flash, t: 0 });
           scene.remove(g.mesh);
           disposeObject3D(g.mesh);
           grenades.splice(i, 1);
@@ -3847,7 +3925,11 @@ export function createArenaGame(options) {
     markAttack(w, preview);
     player.atkAnim = 0.32;
     // Melee swing sound fires on commit (ranged shots are voiced in fireBullet).
-    if (!w.ranged && !w.isGrenade) playSfx("melee");
+    if (!w.ranged && !w.isGrenade) {
+      playSfx("melee");
+      spawnSlash(player);
+      lastLocalSwingAt = performance.now();
+    }
     // Trees / snow mountains in the way stop the attack. Melee simply deflects
     // (swing plays, no hit); a ranged shot still leaves the barrel and thuds
     // into the obstruction, dealing no damage to the sheltered target.
@@ -3965,6 +4047,8 @@ export function createArenaGame(options) {
     markAttack(w, dmg);
     p.atkAnim = 0.32;
     playSfx("melee");
+    spawnSlash(p);
+    lastLocalSwingAt = performance.now();
     p.facing = Math.atan2(best.group.position.x - p.group.position.x, best.group.position.z - p.group.position.z);
     let dealt = dmg;
     if (inRiver(p.group.position.x, p.group.position.z)) dealt = Math.max(1, Math.round(dealt * RIVER_ATK));
@@ -4844,6 +4928,8 @@ export function createArenaGame(options) {
     updateBullets(dt);
     updateGrenades(dt);
     updateExplosions(dt);
+    updateMuzzleFlashes(dt);
+    updateSlashFx(dt);
     updateDash(dt);
     reconcileLocalPlayer(dt);
     updateHitBursts(dt);
@@ -5201,6 +5287,9 @@ export function createArenaGame(options) {
       bullets.splice(0).forEach((b) => { scene.remove(b.mesh); disposeObject3D(b.mesh); });
       grenades.splice(0).forEach((g) => { scene.remove(g.mesh); disposeObject3D(g.mesh); });
       explosions.splice(0).forEach((ex) => { scene.remove(ex.mesh); disposeObject3D(ex.mesh); });
+      muzzleFlashes.splice(0).forEach((fl) => { scene.remove(fl.mesh); disposeObject3D(fl.mesh); });
+      slashFx.splice(0).forEach((s) => { scene.remove(s.mesh); disposeObject3D(s.mesh); });
+      recentBlasts.clear();
       Object.assign(player, { hp: player.maxHp, dead: false, cdTimer: 0, atkAnim: 0, hurt: 0, moving: false, attackTarget: null, target: null, chargeTimer: 0 });
       player.group.rotation.set(0, player.group.rotation.y, 0);
       const spawnSeed = (matchId && localSeat != null) ? `${matchId}-spawn-${localSeat}` : null;
@@ -5392,6 +5481,8 @@ export function createArenaGame(options) {
             if (prevSwordCd <= 0 && weaponCds.sword > 0 && player.weapon?.id === "sword" && !player.dead) {
               player.atkAnim = Math.max(player.atkAnim, 0.32);
               playSfx("melee");
+              spawnSlash(player);
+              lastLocalSwingAt = performance.now();
             }
           }
           const serverSeq = Number(row.seq);
@@ -5438,6 +5529,7 @@ export function createArenaGame(options) {
     },
     applyAuthoritativeEvent(ev) {
       if (!authoritative || !ev) return;
+      const fighterById = (id) => (id === localUserId ? player : opponents.get(id) || null);
       if (ev.type === "hit") {
         const id = ev.targetId || ev.id;
         const target = id === localUserId ? player : opponents.get(id);
@@ -5451,13 +5543,63 @@ export function createArenaGame(options) {
         const f = ev.id === localUserId ? player : opponents.get(ev.id);
         if (f && !f.dead) killFighter(f);
       }
+      if (ev.type === "swing") {
+        const f = fighterById(ev.id);
+        if (f && !f.dead) {
+          const already = f.atkAnim > 0.05 || (f === player && performance.now() - lastLocalSwingAt < 400);
+          if (!already) {
+            f.atkAnim = 0.32;
+            playSfx("melee");
+            spawnSlash(f);
+            if (typeof ev.targetId === "string") {
+              const t = fighterById(ev.targetId);
+              if (t) f.facing = Math.atan2(t.group.position.x - f.group.position.x, t.group.position.z - f.group.position.z);
+            }
+          }
+        }
+      }
+      if (ev.type === "shot") {
+        const attId = ev.id || ev.fromId;
+        const att = fighterById(attId);
+        if (att && !att.dead) {
+          const skipLocal = att === player && performance.now() - lastLocalShotAt < 500;
+          if (!skipLocal) {
+            const weapon = WEAPONS[ev.weapon] || att.weapon || WEAPONS.pistol;
+            if (typeof ev.facing === "number") att.facing = ev.facing;
+            att.atkAnim = 0.32;
+            let def = ev.targetId ? fighterById(ev.targetId) : null;
+            if (!def && typeof ev.tx === "number" && typeof ev.tz === "number") {
+              def = { group: { position: { x: ev.tx, z: ev.tz } }, dead: false };
+            }
+            if (def) fireBullet(att, def, 0, false, weapon);
+            else spawnMuzzleFlash(att);
+          }
+        }
+      }
       if (ev.type === "dash") {
-        const f = ev.id === localUserId ? player : opponents.get(ev.id);
-        if (f === player) spawnDashTrail();
+        const f = fighterById(ev.id);
+        if (f) {
+          const skipLocal = f === player && performance.now() - lastLocalDashAt < 400;
+          if (!skipLocal) {
+            spawnDashTrail(f);
+            playDashSfx();
+          }
+        }
+      }
+      if (ev.type === "grenade" && ev.phase === "throw") {
+        const att = fighterById(ev.fromId);
+        const skipLocal = att === player && performance.now() - lastLocalGrenadeAt < 800;
+        if (att && !skipLocal && typeof ev.tx === "number" && typeof ev.tz === "number") {
+          att.atkAnim = 0.32;
+          fireGrenade(att, ev.tx, ev.tz, 0);
+        }
       }
       if (ev.type === "grenade" && ev.phase === "explode") {
-        camShake = Math.max(camShake, 0.32);
-        playSfx("frag");
+        if (typeof ev.tx === "number" && typeof ev.tz === "number") spawnGrenadeBlast(ev.tx, ev.tz);
+        else {
+          camShake = Math.max(camShake, 0.32);
+          playSfx("frag");
+        }
       }
     },
     // Populate the landing background with a player + sparring raider. Called

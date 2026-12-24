@@ -1,5 +1,5 @@
 import { MatchSimulation, isValidSkin } from "../../shared/sim/engine.js";
-import { TICK_MS, TICK_DT, DISCONNECT_GRACE_SEC } from "../../shared/sim/constants.js";
+import { TICK_MS, TICK_DT, DISCONNECT_GRACE_SEC, PROTOCOL_VERSION } from "../../shared/sim/constants.js";
 import { assertMaxPlayers } from "../../shared/sim/rooms.js";
 
 const INPUT_MIN_MS = 20;
@@ -26,6 +26,7 @@ export class MatchRoom {
     this.matchId = null;
     this.tickTimer = null;
     this.settled = false;
+    this.settling = false;
     this.settleResult = null;
     this.roster = [];
     this.startedAtMs = null;
@@ -54,6 +55,10 @@ export class MatchRoom {
         if (p.connected) this.sim.disconnect(p.id);
       }
       this._syncClock();
+      if (this.settled) {
+        await this._teardown();
+        return;
+      }
       if (!this.sim.ended || !this.settled) {
         this._ensureLoop();
         await this.ctx.storage.setAlarm(Date.now() + 1000).catch(() => {});
@@ -64,7 +69,7 @@ export class MatchRoom {
   }
 
   async _persist() {
-    if (!this.sim || !this.ctx?.storage?.put) return;
+    if (this.settled || !this.sim || !this.ctx?.storage?.put) return;
     this.lastPersistTick = this.sim.tick;
     try {
       await this.ctx.storage.put(STORAGE_KEY, {
@@ -162,8 +167,13 @@ export class MatchRoom {
     // connection until its counter passed the old one.
     const seated = this.sim.players.get(userId);
     if (seated) seated.lastSeq = 0;
-    this._send(server, { type: "welcome", userId, snapshot: this.sim.snapshot() });
-    this._ensureLoop();
+    this._send(server, {
+      type: "welcome",
+      userId,
+      protocolVersion: PROTOCOL_VERSION,
+      snapshot: this.sim.snapshot(),
+    });
+    if (!this.settled) this._ensureLoop();
     await this._persist();
 
     server.addEventListener("message", (evt) => this._onMessage(userId, evt.data));
@@ -177,24 +187,27 @@ export class MatchRoom {
   }
 
   _ensureLoop() {
-    if (this.tickTimer) return;
+    if (this.settled || this.tickTimer) return;
     this.tickTimer = setInterval(() => this._tick(), TICK_MS);
     this.ctx.storage.setAlarm(Date.now() + 1000).catch(() => {});
   }
 
   async alarm() {
     if (this.ready) await this.ready;
+    if (this.settled) return;
     if (this.sim && !this.sim.ended) {
       this._syncClock();
       this._ensureLoop();
     }
     if (this.sim?.ended && !this.settled) await this._settle();
+    if (this.settled) return;
     if (this.sessions.size > 0 || (this.sim && !this.sim.ended) || (this.sim?.ended && !this.settled)) {
       await this.ctx.storage.setAlarm(Date.now() + 1000);
     }
   }
 
   _tick() {
+    if (this.settled) return;
     if (!this.sim || this.sim.ended) {
       if (this.sim?.ended && !this.settled) this._settle().catch(() => {});
       return;
@@ -241,58 +254,63 @@ export class MatchRoom {
       this._persist().catch(() => {});
     }
     if (this.sessions.size === 0 && this.sim?.ended) {
-      this._teardown();
+      this._teardown().catch(() => {});
     }
   }
 
   async _settle() {
-    if (!this.sim?.ended || this.settled) return;
+    if (!this.sim?.ended || this.settled || this.settling) return;
     const summary = this.sim.resultSummary();
     const winnerId = this.sim.winnerId;
     if (!winnerId) return;
 
+    this.settling = true;
     let lastErr = null;
-    for (let i = 0; i < SETTLE_RETRIES; i++) {
-      try {
-        const res = await fetch(
-          `${this.env.SUPABASE_URL.replace(/\/$/, "")}/rest/v1/rpc/settle_authoritative_match`,
-          {
-            method: "POST",
-            headers: {
-              apikey: this.env.SUPABASE_SERVICE_ROLE_KEY,
-              Authorization: `Bearer ${this.env.SUPABASE_SERVICE_ROLE_KEY}`,
-              "Content-Type": "application/json",
-              Prefer: "return=representation",
-            },
-            body: JSON.stringify({
-              p_match_id: this.matchId,
-              p_winner_id: winnerId,
-              p_summary: summary,
-            }),
+    try {
+      for (let i = 0; i < SETTLE_RETRIES; i++) {
+        try {
+          const res = await fetch(
+            `${this.env.SUPABASE_URL.replace(/\/$/, "")}/rest/v1/rpc/settle_authoritative_match`,
+            {
+              method: "POST",
+              headers: {
+                apikey: this.env.SUPABASE_SERVICE_ROLE_KEY,
+                Authorization: `Bearer ${this.env.SUPABASE_SERVICE_ROLE_KEY}`,
+                "Content-Type": "application/json",
+                Prefer: "return=representation",
+              },
+              body: JSON.stringify({
+                p_match_id: this.matchId,
+                p_winner_id: winnerId,
+                p_summary: summary,
+              }),
+            }
+          );
+          if (!res.ok) {
+            lastErr = await res.text();
+            await new Promise((r) => setTimeout(r, 250 * (i + 1)));
+            continue;
           }
-        );
-        if (!res.ok) {
-          lastErr = await res.text();
+          const body = await res.json();
+          this.settled = true;
+          this.settleResult = body;
+          this._broadcast({
+            type: "match_result",
+            winnerId,
+            summary,
+            settled: body,
+          });
+          await this._teardown();
+          return;
+        } catch (err) {
+          lastErr = String(err?.message || err);
           await new Promise((r) => setTimeout(r, 250 * (i + 1)));
-          continue;
         }
-        const body = await res.json();
-        this.settled = true;
-        this.settleResult = body;
-        await this._persist();
-        this._broadcast({
-          type: "match_result",
-          winnerId,
-          summary,
-          settled: body,
-        });
-        return;
-      } catch (err) {
-        lastErr = String(err?.message || err);
-        await new Promise((r) => setTimeout(r, 250 * (i + 1)));
       }
+      this._broadcast({ type: "match_result", winnerId, summary, error: lastErr });
+    } finally {
+      if (!this.settled) this.settling = false;
     }
-    this._broadcast({ type: "match_result", winnerId, summary, error: lastErr });
   }
 
   _broadcast(msg) {
@@ -304,10 +322,14 @@ export class MatchRoom {
     try { ws.send(raw ? msg : JSON.stringify(msg)); } catch (_) {}
   }
 
-  _teardown() {
+  async _teardown() {
     if (this.tickTimer) {
       clearInterval(this.tickTimer);
       this.tickTimer = null;
+    }
+    if (this.settled && this.ctx?.storage?.deleteAll) {
+      try { await this.ctx.storage.deleteAll(); }
+      catch (err) { console.error("MatchRoom storage cleanup failed", err); }
     }
   }
 }

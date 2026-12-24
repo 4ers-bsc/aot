@@ -2460,6 +2460,35 @@ function disconnectAuthoritativeRoom() {
   roomClient = null;
 }
 
+let _protocolPromptShown = false;
+function showProtocolReloadPrompt(clientVer, serverVer) {
+  if (_protocolPromptShown) return;
+  _protocolPromptShown = true;
+  try {
+    const el = document.createElement("div");
+    el.setAttribute("role", "alertdialog");
+    el.style.cssText =
+      "position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;" +
+      "background:rgba(0,0,0,0.88);color:#ffffff;font-family:var(--font-head);font-size:18px;" +
+      "text-align:center;padding:24px;letter-spacing:0.04em";
+    const box = document.createElement("div");
+    box.style.cssText = "max-width:420px;display:flex;flex-direction:column;gap:16px;align-items:center";
+    const msg = document.createElement("p");
+    msg.style.margin = "0";
+    msg.textContent =
+      `This page is out of date with the match server (client ${clientVer}, server ${serverVer ?? "unknown"}). Reload to continue.`;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.textContent = "Reload";
+    btn.style.cssText =
+      "cursor:pointer;border:0;border-radius:8px;padding:10px 22px;font:inherit;background:#f0c040;color:#111";
+    btn.addEventListener("click", () => { try { window.location.reload(); } catch (_) {} });
+    box.append(msg, btn);
+    el.appendChild(box);
+    document.body.appendChild(el);
+  } catch (_) {}
+}
+
 function connectAuthoritativeRoom() {
   disconnectAuthoritativeRoom();
   const url = gameServerUrl();
@@ -2482,6 +2511,7 @@ function connectAuthoritativeRoom() {
       const won = msg?.winnerId === state.user?.id;
       reportResult(won ? "win" : "loss", { standings: game.standings() }).catch((e) => console.error(e));
     },
+    onProtocolMismatch: ({ client, server }) => showProtocolReloadPrompt(client, server),
   });
   const client = roomClient;
   game.setNetRttProvider(() => client?.getRtt?.() ?? null);
