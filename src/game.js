@@ -3269,6 +3269,13 @@ export function createArenaGame(options) {
     buildBiomeOverlay(rng);
     paintSnowEdges();
     applyVisualFlags(visualFlags);
+    // Collision / LOS / spawn must use the same solids as the authoritative
+    // match server. generateArena() is the shared source of truth; copying it
+    // here keeps a future visual-only RNG draw from silently desyncing guns.
+    const shared = generateArena(currentMapSeed);
+    solids = shared.solids.map((s) => ({ x: s.x, z: s.z, r: s.r, low: !!s.low }));
+    riverSegments = shared.riverSegments;
+    riverHalfW = shared.riverHalfW;
   }
   // A free, dry spawn point anywhere on the map.
   // Pass a seeded rng (from makeRng) for deterministic placement across clients.

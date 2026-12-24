@@ -194,6 +194,37 @@ function consumeRiverDecor(arena, rng, wps, hw, sampledPts) {
     rng(); rng(); rng();
     padCount++;
   }
+
+  // Client paints winter bank dressing after the lily pads: grass, stones,
+  // rocks, twigs. Those props are visual only, but they consume the same
+  // match RNG the browser uses, so skipping them shifts every later tree /
+  // mountain / log and desyncs PvP line-of-sight.
+  consumeBankDressing(arena, rng, hw, sampledPts);
+}
+
+// Mirrors src/game.js placeBank() draws. extraRng is the per-prop visual
+// consume after a successful placement (rotation / scale / colour).
+function consumeBankDressing(arena, rng, hw, sampledPts) {
+  const placeBank = (count, distMin, distMax, extraRng) => {
+    let n = 0;
+    for (let attempt = 0; attempt < count * 8 && n < count; attempt++) {
+      const i = 1 + Math.floor(rng() * (sampledPts.length - 1));
+      const a = sampledPts[i - 1], b = sampledPts[i];
+      const dx = b.x - a.x, dz = b.z - a.z, len = Math.hypot(dx, dz) || 1;
+      const side = rng() < 0.5 ? 1 : -1;
+      const d = distMin + rng() * (distMax - distMin);
+      const rx = b.x + (-dz / len) * d * side + (rng() * 2 - 1) * 0.45;
+      const rz = b.z + (dx / len) * d * side + (rng() * 2 - 1) * 0.45;
+      if (Math.abs(rx) > MAP_HALF - 1.2 || Math.abs(rz) > MAP_HALF - 1.2) continue;
+      if (collidesSolid(arena, rx, rz, 0.35)) continue;
+      for (let k = 0; k < extraRng; k++) rng();
+      n++;
+    }
+  };
+  placeBank(90, hw + 0.35, hw + 2.1, 5); // frosted grass
+  placeBank(48, hw * 0.78, hw + 1.5, 5); // wet stones
+  placeBank(16, hw + 0.8, hw + 2.4, 5);  // rocky clumps
+  placeBank(28, hw + 0.4, hw + 2.0, 4);  // snow-dusted twigs
 }
 
 function buildRiver(arena, rng) {
@@ -247,6 +278,14 @@ function buildRiver(arena, rng) {
   sampledPts.push(wps[wps.length - 1]);
   arena.riverSegments = sampledPts;
 
+  // Browser buildRiver() paints a nebula overlay and 220 river stars before
+  // placing boulders. Those draws are visual only, but they advance the same
+  // seeded RNG. Skipping them made the authoritative map disagree with the
+  // client's trees, so gun shots that looked clear were blocked (or never
+  // sent) and PvP guns dealt no damage.
+  for (let i = 0; i < 7; i++) { rng(); rng(); rng(); }
+  for (let i = 0; i < 220; i++) { rng(); rng(); rng(); rng(); rng(); }
+
   for (let attempt = 0, count = 0; attempt < 80 && count < 5; attempt++) {
     const si = Math.floor(rng() * (wps.length - 1));
     const t = rng();
@@ -296,8 +335,11 @@ function addFallenLog(arena, x, z, rng) {
 }
 
 function addGrass(rng) {
+  // Client addGrass: 5 draws per blade (ox, oz, h, colour, yaw) plus 6 more
+  // when a wildflower is rolled. Grass is after combat solids, but keep the
+  // stream aligned with the browser in case later generation starts using it.
   const count = 2 + Math.floor(rng() * 3);
-  for (let i = 0; i < count; i++) { rng(); rng(); rng(); rng(); }
+  for (let i = 0; i < count; i++) { rng(); rng(); rng(); rng(); rng(); }
   if (rng() < 0.3) { rng(); rng(); rng(); rng(); rng(); rng(); }
 }
 
