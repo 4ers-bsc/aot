@@ -251,7 +251,7 @@ export function buildColosseum({ mapHalf = 50, lowQuality = false } = {}) {
         sx: 0.38 + rand() * 0.42,
         sy: 0.18 + rand() * 0.2,
         sz: 0.28 + rand() * 0.3,
-        rx: rand() * 0.8, ry: rand() * Math.PI, rz: rand() * 0.6,
+        rx: rand() * 0.8, yaw: rand() * Math.PI, rz: rand() * 0.6,
         shade: 0.55 + rand() * 0.3,
       });
     }
@@ -402,7 +402,7 @@ export function buildColosseum({ mapHalf = 50, lowQuality = false } = {}) {
     const mesh = new THREE.InstancedMesh(geo, mat, slots.length);
     mesh.castShadow = false;
     mesh.receiveShadow = false;
-    mesh.frustumCulled = true;
+    mesh.frustumCulled = false;
     slots.forEach((slot, i) => write(slot, i, mesh));
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
@@ -411,12 +411,14 @@ export function buildColosseum({ mapHalf = 50, lowQuality = false } = {}) {
   }
 
   const writeBox = (s, i, mesh) => {
+    const yaw = Number.isFinite(s.yaw) ? s.yaw : (Number.isFinite(s.ry) ? s.ry : 0);
     dummy.position.set(s.x, s.y, s.z);
-    dummy.rotation.set(s.rx || 0, s.yaw, s.rz || 0);
+    dummy.rotation.set(s.rx || 0, yaw, s.rz || 0);
     dummy.scale.set(s.sx, s.sy, s.sz);
     dummy.updateMatrix();
     mesh.setMatrixAt(i, dummy.matrix);
-    if (s.shade != null) mesh.setColorAt(i, color.setRGB(s.shade, s.shade * 0.94, s.shade * 0.84));
+    const shade = s.shade != null ? s.shade : 1;
+    mesh.setColorAt(i, color.setRGB(shade, shade * 0.94, shade * 0.84));
   };
 
   const BAYS = lowQuality ? 32 : 44;
@@ -542,6 +544,7 @@ export function buildColosseum({ mapHalf = 50, lowQuality = false } = {}) {
     dummy.scale.set(s.s, s.s * s.squash, s.s);
     dummy.updateMatrix();
     mesh.setMatrixAt(i, dummy.matrix);
+    mesh.setColorAt(i, color.setRGB(0.78, 0.72, 0.64));
   });
   fillInstanced(boxGeo, masonryDarkMat, attic, writeBox);
   fillInstanced(boxGeo, snowMat, snowSlots, (s, i, mesh) => {
