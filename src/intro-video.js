@@ -3,18 +3,21 @@
 // (Vite publicDir), served at /gulag_earth_zoom_v5.mp4 in both dev and
 // production — the same convention as loading-bg.mp4.
 //
-// Playback is best-effort: autoplay restrictions fall back to muted +
-// playsinline, and any load/stall/play failure skips straight to the homepage
+// Playback is best-effort. Mobile browsers (iOS Safari, Android Chrome) only
+// autoplay inline when the clip starts muted with playsinline, and iOS ignores
+// preload until play()/load() is actually invoked — so we never wait for
+// loadeddata/canplay before calling play(). Any load/stall/play failure,
+// including Low Power Mode NotAllowedError, skips straight to the homepage
 // so a missing clip can never block entry. Skip (button or Escape) does the
-// same. The <video> is paused and torn down as soon as the overlay leaves.
+// same. SOUND unmutes after a tap. The <video> is paused and torn down as
+// soon as the overlay leaves.
 
 export const INTRO_SRC = "/gulag_earth_zoom_v5.mp4";
 export const INTRO_OVERLAY_ID = "homeIntro";
 export const INTRO_VIDEO_ID = "homeIntroVideo";
 
-const READY_WAIT_MS = 2500;
-const PLAY_START_WAIT_MS = 2500;
-const STALL_WAIT_MS = 4000;
+const PLAY_START_WAIT_MS = 6000;
+const STALL_WAIT_MS = 6000;
 const END_FADE_MS = 800;
 const SKIP_FADE_MS = 180;
 const END_FADE_LEAD_S = 0.85;
@@ -134,35 +137,119 @@ function waitForEvent(target, events, timeoutMs) {
   });
 }
 
-async function ensureReady(video) {
-  if (video.error) return false;
-  if (video.readyState >= 2) return true;
-  return waitForEvent(video, ["loadeddata", "canplay"], READY_WAIT_MS);
-}
-
-async function attemptPlay(video) {
+function applyMutedInline(video) {
+  video.muted = true;
+  video.defaultMuted = true;
+  video.setAttribute("muted", "");
   video.playsInline = true;
   video.setAttribute("playsinline", "");
   video.setAttribute("webkit-playsinline", "");
+}
+
+function sourceUrl(video) {
+  const source = video.querySelector("source");
+  return video.getAttribute("src") || source?.getAttribute("src") || video.currentSrc || "";
+}
+
+// iOS Safari ignores preload="auto" and keeps readyState at 0 until play() or
+// load() runs. Call load() only when the element has not started fetching.
+function primeVideo(video) {
+  applyMutedInline(video);
+  if (!sourceUrl(video)) {
+    const source = video.querySelector("source");
+    if (source) source.setAttribute("src", INTRO_SRC);
+    else video.src = INTRO_SRC;
+  }
+  const idle = video.readyState === 0
+    && (video.networkState === HTMLMediaElement.NETWORK_EMPTY
+      || video.networkState === HTMLMediaElement.NETWORK_NO_SOURCE
+      || !video.currentSrc);
+  if (idle) {
+    try { video.load(); } catch (_) {}
+    applyMutedInline(video);
+  }
+}
+
+function playErrorName(err) {
+  return err && typeof err.name === "string" ? err.name : "";
+}
+
+async function playWithTimeout(video, timeoutMs) {
+  let timer = 0;
   try {
-    video.muted = false;
-    video.defaultMuted = false;
     const play = video.play();
-    if (play && typeof play.then === "function") await play;
+    if (!play || typeof play.then !== "function") return;
+    await Promise.race([
+      play,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          const timeout = new Error("intro play start timed out");
+          timeout.name = "TimeoutError";
+          reject(timeout);
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function attemptPlay(video) {
+  applyMutedInline(video);
+  try {
+    await playWithTimeout(video, PLAY_START_WAIT_MS);
     return true;
-  } catch (_) {
-    // Autoplay with sound is blocked in most browsers without a prior gesture.
-    // Fall back to muted playback so the intro never freezes on the first frame.
+  } catch (err) {
+    const name = playErrorName(err);
+    // Low Power Mode and autoplay policy reject with NotAllowedError.
+    // AbortError fires when skip/teardown interrupts play(). Neither should
+    // trap the user on a black overlay.
+    if (name === "NotAllowedError" || name === "AbortError" || name === "TimeoutError") {
+      return false;
+    }
+    // One muted retry after an explicit load() if the first play() failed for
+    // a transient media reason (empty source, decode kick needed on iOS).
     try {
-      video.muted = true;
-      video.defaultMuted = true;
-      const play = video.play();
-      if (play && typeof play.then === "function") await play;
+      video.load();
+      applyMutedInline(video);
+      await playWithTimeout(video, PLAY_START_WAIT_MS);
       return true;
     } catch (_) {
       return false;
     }
   }
+}
+
+function syncSoundButton(btn, video) {
+  if (!btn) return;
+  const muted = !video || video.muted;
+  btn.setAttribute("aria-pressed", muted ? "false" : "true");
+  btn.setAttribute("aria-label", muted ? "Unmute intro" : "Mute intro");
+  btn.textContent = muted ? "SOUND" : "MUTE";
+}
+
+async function toggleSound(video, btn) {
+  if (!video) return;
+  if (video.muted) {
+    video.muted = false;
+    video.defaultMuted = false;
+    video.removeAttribute("muted");
+    try {
+      if (video.paused) {
+        const play = video.play();
+        if (play && typeof play.then === "function") await play;
+      }
+    } catch (_) {
+      applyMutedInline(video);
+      try {
+        const play = video.play();
+        if (play && typeof play.then === "function") await play;
+      } catch (_) { /* stay muted; skip still works */ }
+    }
+  } else {
+    applyMutedInline(video);
+  }
+  syncSoundButton(btn, video);
 }
 
 function fadeAndFinish(overlay, { skip = false } = {}) {
@@ -207,8 +294,8 @@ export async function playHomeIntro({ onCovered } = {}) {
   overlay.removeAttribute("aria-hidden");
   if (typeof onCovered === "function") onCovered();
 
-  const ready = await ensureReady(video);
-  if (!ready || video.error) {
+  primeVideo(video);
+  if (video.error) {
     await fadeAndFinish(overlay, { skip: true });
     return;
   }
@@ -241,6 +328,11 @@ export async function playHomeIntro({ onCovered } = {}) {
     e.preventDefault();
     finish(true);
   };
+  const onSoundClick = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    toggleSound(video, soundBtn).catch(() => {});
+  };
   const onKey = (e) => {
     if (e.key !== "Escape") return;
     e.preventDefault();
@@ -249,6 +341,9 @@ export async function playHomeIntro({ onCovered } = {}) {
   };
 
   const skipBtn = overlay.querySelector(".home-intro-skip");
+  const soundBtn = overlay.querySelector(".home-intro-sound");
+  syncSoundButton(soundBtn, video);
+
   function cleanupListeners() {
     clearStall();
     video.removeEventListener("ended", onEnded);
@@ -258,6 +353,7 @@ export async function playHomeIntro({ onCovered } = {}) {
     video.removeEventListener("playing", onPlaying);
     video.removeEventListener("timeupdate", onTimeUpdate);
     skipBtn?.removeEventListener("click", onSkipClick);
+    soundBtn?.removeEventListener("click", onSoundClick);
     window.removeEventListener("keydown", onKey, true);
   }
 
@@ -268,10 +364,15 @@ export async function playHomeIntro({ onCovered } = {}) {
   video.addEventListener("playing", onPlaying);
   video.addEventListener("timeupdate", onTimeUpdate);
   skipBtn?.addEventListener("click", onSkipClick);
+  soundBtn?.addEventListener("click", onSoundClick);
   window.addEventListener("keydown", onKey, true);
 
+  // Call play() immediately. Waiting for loadeddata/canplay first is what
+  // made iOS Safari skip the intro: preload is ignored, so readyState stays 0
+  // until play() itself starts the fetch.
   const started = await attemptPlay(video);
-  if (!started) {
+  if (finished) return;
+  if (!started || video.error) {
     await finish(true);
     return;
   }
@@ -279,6 +380,7 @@ export async function playHomeIntro({ onCovered } = {}) {
   // If playback never actually starts (frozen first frame), bail out.
   if (video.paused || video.currentTime === 0) {
     const playing = await waitForEvent(video, ["playing", "timeupdate"], PLAY_START_WAIT_MS);
+    if (finished) return;
     if (!playing && (video.paused || video.currentTime === 0)) {
       await finish(true);
       return;
