@@ -272,7 +272,32 @@ export function createArenaGame(options) {
     mat.roughness = 1;
     mat.metalness = 0;
     mat.needsUpdate = true;
+    applySnowBrightness();
     if (snowEdgeReady) paintSnowEdges();
+  }
+  const SNOW_BRIGHT_KEY = "gulag_snow_brightness";
+  const SNOW_BRIGHT_ORDER = ["dim", "med", "bright"];
+  function readSnowBrightness() {
+    try {
+      const saved = localStorage.getItem(SNOW_BRIGHT_KEY);
+      return SNOW_BRIGHT_ORDER.includes(saved) ? saved : "med";
+    } catch (_) {
+      return "med";
+    }
+  }
+  let snowBrightness = readSnowBrightness();
+  function applySnowBrightness() {
+    const mat = ground.material;
+    if (snowBrightness === "dim") mat.color.setHex(0x8d96a0);
+    else if (snowBrightness === "bright") mat.color.setRGB(1.16, 1.18, 1.2);
+    else mat.color.setHex(0xffffff);
+  }
+  function cycleSnowBrightness() {
+    const i = SNOW_BRIGHT_ORDER.indexOf(snowBrightness);
+    snowBrightness = SNOW_BRIGHT_ORDER[(i + 1) % SNOW_BRIGHT_ORDER.length];
+    try { localStorage.setItem(SNOW_BRIGHT_KEY, snowBrightness); } catch (_) {}
+    applySnowBrightness();
+    return snowBrightness;
   }
   // Soft contact shade where the snow meets the wall bases and the crimson path.
   // The path mesh itself stays unchanged; this only feathers the snow beside it.
@@ -820,7 +845,7 @@ export function createArenaGame(options) {
       const tex = new THREE.CanvasTexture(c);
       const repaint = () => { paint(); tex.needsUpdate = true; };
       try { document.fonts?.load('700 100px "Black Ops One"').then(() => { state.fontReady = true; repaint(); }).catch(() => {}); } catch (_) {}
-      const clothMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.9, metalness: 0.05, emissive: 0x161616, emissiveIntensity: 0.32, side: THREE.DoubleSide });
+      const clothMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.62, metalness: 0.08, emissive: 0x1c140c, emissiveIntensity: 0.22, side: THREE.DoubleSide });
 
       const grp = new THREE.Group();
       const banner = new THREE.Mesh(makeClothBanner(w, h), clothMat);
@@ -847,7 +872,51 @@ export function createArenaGame(options) {
       if (wall === "north") grp.position.set(along, cy, -WMID);
       else { grp.position.set(-WMID, cy, along); grp.rotation.y = Math.PI / 2; }
       rampart.add(grp);
-      return { state, repaint };
+      lightBanner(grp, wall, w, h);
+      return { state, repaint, grp };
+    };
+    const lightBanner = (grp, wall, w, h) => {
+      const inward = wall === "north" ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(1, 0, 0);
+      const origin = grp.position.clone();
+      const spot = new THREE.SpotLight(0xffe6bc, LOW_QUALITY ? 3.2 : 5.4, 32, Math.PI / 5.4, 0.38, 1.05);
+      spot.position.copy(origin).addScaledVector(inward, 6.4);
+      spot.position.y = origin.y + h * 0.62 + 1.8;
+      spot.castShadow = false;
+      const target = new THREE.Object3D();
+      target.position.copy(origin);
+      rampart.add(target);
+      spot.target = target;
+      rampart.add(spot);
+      wallLightObjs.push(spot, target);
+
+      const housing = mesh(new THREE.BoxGeometry(0.42, 0.18, 0.28), new THREE.MeshStandardMaterial({
+        color: 0x2a2418, roughness: 0.5, metalness: 0.45,
+      }));
+      housing.position.copy(spot.position);
+      housing.lookAt(origin);
+      rampart.add(housing);
+      wallLightObjs.push(housing);
+
+      const bulb = mesh(new THREE.SphereGeometry(0.11, 8, 6), new THREE.MeshStandardMaterial({
+        color: 0xffe0a0, emissive: 0xffc56a, emissiveIntensity: 1.8, roughness: 0.3, metalness: 0.1,
+      }));
+      bulb.position.copy(spot.position).addScaledVector(inward, -0.12);
+      rampart.add(bulb);
+      wallLightObjs.push(bulb);
+
+      const cone = new THREE.Mesh(
+        new THREE.ConeGeometry(1.15, 6.4, 12, 1, true),
+        new THREE.MeshBasicMaterial({
+          color: 0xffd7a0, transparent: true, opacity: 0.22, depthWrite: false,
+          blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+        }),
+      );
+      cone.position.copy(spot.position).addScaledVector(inward, -3.1);
+      cone.position.y -= 0.4;
+      cone.lookAt(origin);
+      cone.rotateX(Math.PI / 2);
+      rampart.add(cone);
+      wallLightObjs.push(cone);
     };
 
     // Content painters (drawn on top of the cloth ground) --------------------
@@ -2169,16 +2238,16 @@ export function createArenaGame(options) {
         const ripple = Math.sin(flow + nBroad * 3.4) * 0.55
           + Math.sin(flow * 1.85 - signed * 0.28 + nFine * 2.1) * 0.45;
         const current = Math.sin(along * 0.9 + nFine * 2.6) * 0.5 + 0.5;
-        const pocket = Math.max(0, 0.55 - nBroad) * 30;
-        const micro = (nFine - 0.5) * 22 + (nGrain - 0.5) * 16 + (current - 0.5) * 14;
-        const sheen = Math.max(0, -ripple) ** 1.35 * 28;
-        const glint = Math.max(0, ripple) ** 1.9 * 20;
+        const pocket = Math.max(0, 0.55 - nBroad) * 18;
+        const micro = (nFine - 0.5) * 14 + (nGrain - 0.5) * 10 + (current - 0.5) * 9;
+        const sheen = Math.max(0, -ripple) ** 1.35 * 16;
+        const glint = Math.max(0, ripple) ** 1.9 * 12;
         // Soft recessed bank: same blood-red family, only a narrow contact shade.
         const bank = Math.max(0, (minD - hw * 0.86) / (hw * 0.14));
-        const recess = bank * bank * 16;
-        riverImg.data[i] = clampByte(110 + micro - sheen + glint * 0.5 - pocket - recess);
-        riverImg.data[i + 1] = clampByte(12 + micro * 0.12 - sheen * 0.18 + glint * 0.08 - pocket * 0.12 - recess * 0.2);
-        riverImg.data[i + 2] = clampByte(16 + micro * 0.1 - sheen * 0.12 + glint * 0.1 - pocket * 0.1 - recess * 0.16);
+        const recess = bank * bank * 12;
+        riverImg.data[i] = clampByte(68 + micro - sheen + glint * 0.5 - pocket - recess);
+        riverImg.data[i + 1] = clampByte(7 + micro * 0.1 - sheen * 0.14 + glint * 0.06 - pocket * 0.1 - recess * 0.16);
+        riverImg.data[i + 2] = clampByte(10 + micro * 0.08 - sheen * 0.1 + glint * 0.07 - pocket * 0.08 - recess * 0.12);
         riverImg.data[i + 3] = Math.round(cover * 245);
       }
     }
@@ -2195,8 +2264,8 @@ export function createArenaGame(options) {
       new THREE.PlaneGeometry(MAP_WORLD, MAP_WORLD),
       new THREE.MeshStandardMaterial({
         map: tex,
-        emissive: 0x7a1016,
-        emissiveIntensity: 0.78,
+        emissive: 0x3a060a,
+        emissiveIntensity: 0.4,
         normalMap: flowMaps.normal,
         normalScale: new THREE.Vector2(0.88, 0.88),
         roughnessMap: flowMaps.roughness,
@@ -2314,7 +2383,7 @@ export function createArenaGame(options) {
       const mat = new THREE.MeshStandardMaterial({
         color: fishColor,
         emissive: fishColor,
-        emissiveIntensity: 0.72,
+        emissiveIntensity: 0.92,
         roughness: 0.55, metalness: 0.35,
       });
       const fishG = new THREE.Group();
@@ -2398,7 +2467,7 @@ export function createArenaGame(options) {
         q.setFromEuler(e.set((rng() * 2 - 1) * 0.14, rng() * Math.PI, (rng() * 2 - 1) * 0.14));
         m4.compose(p.set(rx, 0, rz), q, s.set(PROP_SCALE, (0.7 + rng() * 0.9) * PROP_SCALE, PROP_SCALE));
         reeds.setMatrixAt(placed, m4);
-        reeds.setColorAt(placed, col.setHex(rng() < 0.4 ? 0x7d8a44 : 0x5d7036));
+        reeds.setColorAt(placed, col.setHex(rng() < 0.45 ? 0x3a3428 : 0x2a261c));
         placed++;
       }
       reeds.count = placed;
@@ -2431,6 +2500,76 @@ export function createArenaGame(options) {
       pads.count = padCount;
       pads.userData.arenaKeep = true;
       mapGroup.add(pads);
+
+      // Winter bank dressing: frosted grass, wet stones, rocky clumps, and
+      // snow-dusted twigs. All instanced, decorative only — no collision.
+      const bankMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92, metalness: 0.02 });
+      const placeBank = (meshInst, count, distMin, distMax, y, scaleFn, colorFn) => {
+        let n = 0;
+        for (let attempt = 0; attempt < count * 8 && n < count; attempt++) {
+          const i = 1 + Math.floor(rng() * (sampledPts.length - 1));
+          const a = sampledPts[i - 1], b = sampledPts[i];
+          const dx = b.x - a.x, dz = b.z - a.z, len = Math.hypot(dx, dz) || 1;
+          const side = rng() < 0.5 ? 1 : -1;
+          const d = distMin + rng() * (distMax - distMin);
+          const rx = b.x + (-dz / len) * d * side + (rng() * 2 - 1) * 0.45;
+          const rz = b.z + (dx / len) * d * side + (rng() * 2 - 1) * 0.45;
+          if (Math.abs(rx) > MAP_HALF - 1.2 || Math.abs(rz) > MAP_HALF - 1.2) continue;
+          if (collidesSolid(rx, rz, 0.35)) continue;
+          scaleFn(rx, rz, n);
+          meshInst.setColorAt(n, colorFn());
+          n++;
+        }
+        meshInst.count = n;
+        meshInst.userData.arenaKeep = true;
+        mapGroup.add(meshInst);
+      };
+
+      const grassGeo = new THREE.BoxGeometry(0.05, 0.55, 0.05);
+      grassGeo.translate(0, 0.28, 0);
+      const grass = new THREE.InstancedMesh(grassGeo, bankMat, 90);
+      grass.castShadow = false;
+      grass.receiveShadow = true;
+      placeBank(grass, 90, hw + 0.35, hw + 2.1, 0, (rx, rz, n) => {
+        q.setFromEuler(e.set((rng() * 2 - 1) * 0.22, rng() * Math.PI, (rng() * 2 - 1) * 0.22));
+        const h = (0.75 + rng() * 0.7) * PROP_SCALE;
+        m4.compose(p.set(rx, 0, rz), q, s.set(PROP_SCALE, h, PROP_SCALE));
+        grass.setMatrixAt(n, m4);
+      }, () => col.setHex(rng() < 0.5 ? 0xc9c2a4 : 0xa8a48c));
+
+      const stoneGeo = new THREE.DodecahedronGeometry(0.22, 0);
+      const stones = new THREE.InstancedMesh(stoneGeo, bankMat, 48);
+      stones.castShadow = false;
+      stones.receiveShadow = true;
+      placeBank(stones, 48, hw * 0.78, hw + 1.5, 0.04, (rx, rz, n) => {
+        q.setFromEuler(e.set(rng() * 0.6, rng() * Math.PI, rng() * 0.6));
+        const sc = (0.75 + rng() * 0.85) * PROP_SCALE;
+        m4.compose(p.set(rx, 0.05, rz), q, s.set(sc, sc * 0.55, sc));
+        stones.setMatrixAt(n, m4);
+      }, () => col.setHex(rng() < 0.5 ? 0x4a4742 : 0x5c5852));
+
+      const rockGeo = new THREE.DodecahedronGeometry(0.48, 0);
+      const rocks = new THREE.InstancedMesh(rockGeo, bankMat, 16);
+      rocks.castShadow = false;
+      rocks.receiveShadow = true;
+      placeBank(rocks, 16, hw + 0.8, hw + 2.4, 0.1, (rx, rz, n) => {
+        q.setFromEuler(e.set(rng() * 0.4, rng() * Math.PI, rng() * 0.4));
+        const sc = (0.7 + rng() * 0.55) * PROP_SCALE;
+        m4.compose(p.set(rx, 0.12, rz), q, s.set(sc, sc * 0.62, sc));
+        rocks.setMatrixAt(n, m4);
+      }, () => col.setHex(rng() < 0.5 ? 0x6a6660 : 0x7a756c));
+
+      const twigGeo = new THREE.CylinderGeometry(0.025, 0.035, 0.7, 4);
+      twigGeo.rotateZ(Math.PI / 2);
+      const twigs = new THREE.InstancedMesh(twigGeo, bankMat, 28);
+      twigs.castShadow = false;
+      twigs.receiveShadow = true;
+      placeBank(twigs, 28, hw + 0.4, hw + 2.0, 0.04, (rx, rz, n) => {
+        q.setFromEuler(e.set(0, rng() * Math.PI, (rng() * 2 - 1) * 0.2));
+        const sc = (0.7 + rng() * 0.6) * PROP_SCALE;
+        m4.compose(p.set(rx, 0.05, rz), q, s.set(sc, sc, sc));
+        twigs.setMatrixAt(n, m4);
+      }, () => col.setHex(rng() < 0.55 ? 0xd8dde4 : 0x6a5844));
     }
   }
   // Paints a transparent biome-tint overlay the same size as the arena floor.
@@ -3563,7 +3702,7 @@ export function createArenaGame(options) {
 
   // -- HUD (attached reference set) -----------------------------------------
   const hud = buildHud();
-  const { coords, mmCanvas, hotbar, slots, rivalsEl, fpsEl, pingEl, overlay, renderDistBtn, matchTimerEl, matchNoEl, raiderCountCtrl, raiderCountEl, scorePanel, weaponPanel, keysInfoPanel, muteBtn, dashPill, root: hudRoot } = hud;
+  const { coords, mmCanvas, hotbar, slots, rivalsEl, fpsEl, pingEl, overlay, renderDistBtn, matchTimerEl, matchNoEl, raiderCountCtrl, raiderCountEl, scorePanel, weaponPanel, keysInfoPanel, muteBtn, snowBrightBtn, dashPill, root: hudRoot } = hud;
   let dashArmed = false;
   const pressDash = (e) => {
     e.preventDefault();
@@ -3734,6 +3873,18 @@ export function createArenaGame(options) {
     if (soundToggleEl) soundToggleEl.classList.toggle("on", settings.sound);
   }
   muteBtn.addEventListener("click", () => applySound(!settings.sound));
+  const syncSnowBrightBtn = () => {
+    if (!snowBrightBtn) return;
+    snowBrightBtn.textContent = `SNOW: ${snowBrightness.toUpperCase()}`;
+    snowBrightBtn.setAttribute("aria-label", `Snow brightness ${snowBrightness}`);
+  };
+  syncSnowBrightBtn();
+  snowBrightBtn?.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    cycleSnowBrightness();
+    syncSnowBrightBtn();
+  });
 
   hud.bindSettings({
     settings, applyFog, applyMsaa, refreshHud, onSound: applySound,
@@ -4175,7 +4326,7 @@ export function createArenaGame(options) {
     }
 
     // River void-nebula — twinkle the surface overlay, drift the star motes.
-    if (riverNebulaMat) riverNebulaMat.opacity = 0.6 + 0.28 * Math.sin(t * 1.4);
+    if (riverNebulaMat) riverNebulaMat.opacity = 0.16 + 0.08 * Math.sin(t * 1.4);
     if (riverFlowMaps) {
       riverFlowMaps.normal.offset.x = t * 0.018;
       riverFlowMaps.normal.offset.y = t * 0.011;
@@ -4241,12 +4392,12 @@ export function createArenaGame(options) {
     }
     if (riverPlane) {
       riverPlane.material.color.setHex(visualFlags.brightRiver ? 0xffffff : 0x6a3030);
-      riverPlane.material.emissiveIntensity = visualFlags.brightRiver ? 0.92 : 0.28;
+      riverPlane.material.emissiveIntensity = visualFlags.brightRiver ? 0.4 : 0.14;
     }
-    if (riverNebulaMat) riverNebulaMat.opacity = visualFlags.brightRiver ? 0.28 : 0.08;
+    if (riverNebulaMat) riverNebulaMat.opacity = visualFlags.brightRiver ? 0.12 : 0.04;
     for (const fish of riverFish) {
       fish.g.traverse((o) => {
-        if (o.material?.emissive) o.material.emissiveIntensity = visualFlags.brightFish ? 0.72 : 0;
+        if (o.material?.emissive) o.material.emissiveIntensity = visualFlags.brightFish ? 0.92 : 0;
       });
     }
     setFighterBright(player, visualFlags.brightPlayers);
@@ -4728,6 +4879,7 @@ function buildHud() {
   add('<button class="gear game-ui" title="Menu">&#9776;</button>');
   const gearBtn = root.querySelector(".gear");
   const muteBtn = add('<button class="mute-btn game-ui" title="Mute sound" aria-pressed="false">&#128266;</button>');
+  const snowBrightBtn = add('<button type="button" class="snow-bright-btn game-ui" id="snowBrightBtn" title="Cycle snow brightness">SNOW: MED</button>');
   const rivalsEl = add('<div class="game-rivals game-ui">--</div>');
   const fpsEl = add('<div class="game-fps game-ui">FPS --</div>');
   const pingEl = add('<div class="game-ping game-ui">-- ms</div>');
@@ -4808,7 +4960,7 @@ function buildHud() {
     });
   }
 
-  return { root, coords, matchTimerEl, matchNoEl, mmCanvas, hotbar, slots, rivalsEl, fpsEl, pingEl, overlay, renderDistBtn, bindSettings, raiderCountCtrl, raiderCountEl, scorePanel, weaponPanel, keysInfoPanel, gearBtn, muteBtn, dashPill };
+  return { root, coords, matchTimerEl, matchNoEl, mmCanvas, hotbar, slots, rivalsEl, fpsEl, pingEl, overlay, renderDistBtn, bindSettings, raiderCountCtrl, raiderCountEl, scorePanel, weaponPanel, keysInfoPanel, gearBtn, muteBtn, snowBrightBtn, dashPill };
 }
 
 function clamp(v, min, max) {
