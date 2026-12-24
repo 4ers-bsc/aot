@@ -82,6 +82,7 @@ export const html = `
           <button class="skin-card" type="button" data-skin="1"><span class="skin-card-num">1</span><span class="skin-card-name">FIGHTER</span></button>
           <button class="skin-card" type="button" data-skin="2"><span class="skin-card-num">2</span><span class="skin-card-name">KNIGHT</span></button>
           <button class="skin-card" type="button" data-skin="3"><span class="skin-card-num">3</span><span class="skin-card-name">DEGENTX</span></button>
+          <button class="skin-card" type="button" data-skin="4"><span class="skin-card-num">4</span><span class="skin-card-name">DEGENTY</span></button>
         </div>
         <button class="profile-save" id="skinSaveBtn" type="button">Save Skin</button>
         <div class="profile-hint" id="skinHint"></div>

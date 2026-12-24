@@ -1,6 +1,8 @@
 // Player skins. Skin "1" is the black/gold martial artist, skin "2" the
 // black/gold armored knight, skin "3" degentx — the diamond-white crowned ape
-// with a grey face, iridescent spiked crown, and glitch-label bottle.
+// with a grey face, iridescent spiked crown, and glitch-label bottle — and
+// skin "4" degenty — the cobalt mosaic ape with white face, crimson shades,
+// camo bow tie, and neon spray can.
 // Each skin's palette is fixed; the hex ints feed straight into
 // game.setPlayerAppearance() → the fighter's material map.
 export const APPEARANCE_PRESETS = {
@@ -9,7 +11,11 @@ export const APPEARANCE_PRESETS = {
   // degentx: skin = matte grey ape face, hair/gi/pants = the diamond-white suit
   // and fur (kept near-white so the rhinestone maps stay bright), trim unused
   // by the signature crown/bottle materials which keep their own colours.
-  3: { skin: 0x8d9094, hair: 0xf4f6f8, gi: 0xf7f8fa, trim: 0x2a2433, pants: 0xeef1f4 }
+  3: { skin: 0x8d9094, hair: 0xf4f6f8, gi: 0xf7f8fa, trim: 0x2a2433, pants: 0xeef1f4 },
+  // degenty: skin = stark white ape face, hair/gi/pants = cobalt mosaic suit,
+  // trim = the brown camo bow tie. Signature shades and spray can keep their
+  // own colours.
+  4: { skin: 0xf4f6f8, hair: 0x0818d8, gi: 0x0000cc, trim: 0x6b4423, pants: 0x0818d8 }
 };
 
 export const SKIN_IDS = Object.keys(APPEARANCE_PRESETS);

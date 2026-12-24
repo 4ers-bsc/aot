@@ -17,8 +17,8 @@ begin
   set local role authenticated;
   update public.profiles set skin_id = 3 where user_id = u1;
   perform tests.throws(
-    format('update public.profiles set skin_id = 4 where user_id = %L', u1),
-    '%', 'skin 4 is rejected by the check constraint');
+    format('update public.profiles set skin_id = 5 where user_id = %L', u1),
+    '%', 'skin 5 is rejected by the check constraint');
   reset role;
   perform tests.is((select skin_id::int from public.profiles where user_id = u1), 3, 'skin 3 save worked');
 

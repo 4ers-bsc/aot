@@ -699,11 +699,11 @@ const game = createArenaGame({
   }
 });
 // -- Player skin (profile → APPEARANCE tab) ----------------------------------
-// Three fixed skins (Fighter, Knight, degentx). Picking a card applies the skin
-// live and remembers it on this device; the Save button writes the preference
-// to the wallet profile (profiles.skin_id — the "default character"). Which
-// skins a player has at all comes from profiles.skins (server-managed;
-// everyone has 1, 2 and 3 today).
+// Four fixed skins (Fighter, Knight, degentx, degenty). Picking a card applies
+// the skin live and remembers it on this device; the Save button writes the
+// preference to the wallet profile (profiles.skin_id — the "default character").
+// Which skins a player has at all comes from profiles.skins (server-managed;
+// everyone has 1, 2, 3 and 4 today).
 const SKIN_KEY = "f10_skin";
 let activeSkin = "1";
 let availableSkins = SKIN_IDS.map(Number);
