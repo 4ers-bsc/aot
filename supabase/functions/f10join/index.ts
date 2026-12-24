@@ -20,6 +20,8 @@
 // key stays with f10treasurer, the only function that signs payouts.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { PublicKey } from "npm:@solana/web3.js@1.95.4";
+import { getAssociatedTokenAddressSync } from "npm:@solana/spl-token@0.4.9";
 
 // ---------------------------------------------------------------------------
 // Solana network (mainnet-beta). Kept in sync with src/network.js on the
@@ -176,17 +178,34 @@ function txAuthorizesDeposit(
 // but not yet at `finalized`. Omitting the commitment here defaults to Solana's
 // `finalized` level, which would return an empty account list and reject a
 // perfectly valid first deposit with "Escrow token account not found".
+// A deposit older than this can no longer buy a seat. Deposits are consumed
+// within seconds in normal play; the window only needs to cover retries after
+// a failed join. Limits replay of historical deposits if the consumed-deposit
+// ledger were ever lost.
+const MAX_DEPOSIT_AGE_SEC = 2 * 60 * 60;
+
 async function resolveEscrowAtaAndProgram(
   rpc: ReturnType<typeof createRpcPool>, escrow: string, mint: string,
 ): Promise<{ escrowAta: string | null; tokenProgram: string | null }> {
-  const [mintInfo, escrowAccts] = await Promise.all([
-    rpc.run("getAccountInfo", [mint, { encoding: "jsonParsed", commitment: "confirmed" }]),
-    rpc.run("getTokenAccountsByOwner", [escrow, { mint }, { encoding: "jsonParsed", commitment: "confirmed" }]),
-  ]);
-  return {
-    escrowAta: escrowAccts?.value?.[0]?.pubkey ?? null,
-    tokenProgram: mintInfo?.value?.owner ?? null,
-  };
+  // Derive the escrow's ASSOCIATED token account instead of taking the first
+  // account from getTokenAccountsByOwner: anyone can create an extra token
+  // account owned by the escrow, and if it sorted first every valid deposit
+  // (which pays the ATA — see the client's createAssociatedTokenAccount
+  // idempotent instruction) would be rejected.
+  const mintInfo = await rpc.run("getAccountInfo", [mint, { encoding: "jsonParsed", commitment: "confirmed" }]);
+  const tokenProgram: string | null = mintInfo?.value?.owner ?? null;
+  if (!tokenProgram) return { escrowAta: null, tokenProgram: null };
+  let escrowAta: string;
+  try {
+    escrowAta = getAssociatedTokenAddressSync(
+      new PublicKey(mint), new PublicKey(escrow), true, new PublicKey(tokenProgram),
+    ).toBase58();
+  } catch {
+    return { escrowAta: null, tokenProgram };
+  }
+  // Same `confirmed` commitment as before, for the same first-deposit reason.
+  const acct = await rpc.run("getAccountInfo", [escrowAta, { encoding: "jsonParsed", commitment: "confirmed" }]);
+  return { escrowAta: acct?.value ? escrowAta : null, tokenProgram };
 }
 
 // ---------------------------------------------------------------------------
@@ -283,19 +302,23 @@ Deno.serve(async (req: Request) => {
 
     // Throttle join attempts per user (anti-abuse). Uses the caller's JWT so
     // auth.uid() resolves inside the function. 10/min is generous for real play.
-    const { error: rlErr } = await userClient.rpc("enforce_rate_limit", {
+    // Service role + explicit user id: players cannot execute the limiter
+    // themselves (see 20261224_review_fixes.sql).
+    const { error: rlErr } = await adminClient.rpc("enforce_rate_limit_for", {
+      p_user_id: user.id,
       p_action: "join",
       p_max: 10,
       p_window: "1 minute",
     });
     if (rlErr) {
-      // Only block on a real rate-limit hit. If the function is missing (anti-cheat
-      // migration not applied) or the call is otherwise broken, fail open so joins
-      // keep working instead of returning a misleading "too many attempts".
       if ((rlErr.message || "").includes("rate_limited")) {
         return fail("Too many join attempts — slow down and try again shortly.");
       }
-      console.error("rate-limit check skipped:", rlErr);
+      // Fail CLOSED: if the throttle itself is broken, refuse rather than let
+      // unlimited join attempts through. Nothing has been paid by this request;
+      // a confirmed deposit stays saved client-side and can be retried.
+      console.error("rate-limit check failed — refusing join:", rlErr);
+      return fail("Could not check join limits — please try again shortly.");
     }
 
     const body = await req.json().catch(() => null);
@@ -349,6 +372,9 @@ Deno.serve(async (req: Request) => {
     ]);
     if (!tx) return fail("Deposit not found on-chain — try again in a moment");
     if (tx.meta?.err) return fail("Deposit failed on-chain");
+    if (typeof tx.blockTime === "number" && Date.now() / 1000 - tx.blockTime > MAX_DEPOSIT_AGE_SEC) {
+      return fail("This deposit is too old to use for a match entry. Contact support if you paid and were not seated.");
+    }
 
     // ── Verify the tx transferred the correct amount to escrow from the player ─
     // Instruction-level check: confirm the player AUTHORISED a transfer of the

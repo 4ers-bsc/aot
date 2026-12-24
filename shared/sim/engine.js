@@ -46,7 +46,7 @@ export class MatchSimulation {
       cd: { sword: 0, pistol: 0, sniper: 0, frag: 0 },
       chargeTimer: 0,
       dashCd: 0, dashLeft: 0, dashX: 0, dashZ: 0,
-      connected: true, disconnectedAt: null,
+      connected: true, disconnectedAt: null, everConnected: true,
       input: emptyInput(),
       lastSeq: 0,
       damageDealt: 0,
@@ -84,6 +84,19 @@ export class MatchSimulation {
     p.input = emptyInput();
   }
 
+  // Seat a roster player who has not opened a socket yet. They count as
+  // disconnected from the match start (elapsed 0), so the normal reconnect
+  // grace applies: if they don't connect within DISCONNECT_GRACE_SEC of the
+  // start they are eliminated instead of sitting alive at full HP.
+  markAwaitingConnection(id) {
+    const p = this.players.get(id);
+    if (!p || p.dead) return;
+    p.connected = false;
+    p.disconnectedAt = 0;
+    p.everConnected = false;
+    p.input = emptyInput();
+  }
+
   reconnect(id) {
     const p = this.players.get(id);
     if (!p) return false;
@@ -93,6 +106,7 @@ export class MatchSimulation {
     }
     p.connected = true;
     p.disconnectedAt = null;
+    p.everConnected = true;
     return true;
   }
 
@@ -329,29 +343,44 @@ export class MatchSimulation {
     return [...this.players.values()].filter((p) => !p.dead);
   }
 
+  // A match is only "started" once every seat is filled. Before that, a lone
+  // seated player must never be crowned by the last-standing rule.
+  _fullySeated() {
+    return this.players.size >= Math.max(2, this.maxPlayers);
+  }
+
+  // Winner when nobody is alive, or on timeout with several alive: highest HP,
+  // then damage dealt, then id. Players who never connected are ranked last so
+  // an absent seat can never take the pot over someone who actually played.
+  _rankField(list) {
+    const field = [...list];
+    field.sort((a, b) =>
+      (b.everConnected === false ? 0 : 1) - (a.everConnected === false ? 0 : 1)
+      || (b.dead ? -1 : b.hp) - (a.dead ? -1 : a.hp)
+      || b.damageDealt - a.damageDealt
+      || (a.id < b.id ? -1 : 1));
+    return field;
+  }
+
   _checkEnd() {
     if (this.ended || this.players.size === 0) return;
     const alive = this._alive();
     const timedOut = this.elapsed >= this.durationSec;
-    if (alive.length <= 1 || timedOut) {
+    // ...unless the only survivor is a seat that never connected and is still
+    // inside its grace window; wait for the grace to eliminate it instead.
+    const awaitingOnly = alive.length === 1 && alive[0].everConnected === false;
+    const lastStanding = alive.length <= 1 && this._fullySeated() && !awaitingOnly;
+    if (lastStanding || timedOut) {
       let winner = alive[0] || null;
       if (timedOut && alive.length !== 1) {
-        const field = [...this.players.values()].map((p) => ({
-          id: p.id,
-          hp: p.dead ? -1 : p.hp,
-          dmg: p.damageDealt,
-        }));
-        field.sort((a, b) => b.hp - a.hp || b.dmg - a.dmg || (a.id < b.id ? -1 : 1));
-        winner = this.players.get(field[0].id);
+        winner = this._rankField(alive.length ? alive : [...this.players.values()])[0] || null;
       }
       this.ended = true;
-      this.winnerId = winner && !winner.dead ? winner.id : (winner ? winner.id : null);
+      this.winnerId = winner ? winner.id : null;
       if (alive.length === 1) this.winnerId = alive[0].id;
       this.endReason = timedOut && alive.length !== 1 ? "timeout" : (alive.length <= 1 ? "last_standing" : "timeout");
       if (alive.length === 0) {
-        const field = [...this.players.values()];
-        field.sort((a, b) => b.hp - a.hp || b.damageDealt - a.damageDealt || (a.id < b.id ? -1 : 1));
-        this.winnerId = field[0]?.id || null;
+        this.winnerId = this._rankField([...this.players.values()])[0]?.id || null;
       }
       this.events.push({
         type: "match_end",
@@ -360,6 +389,66 @@ export class MatchSimulation {
         t: this.elapsed,
       });
     }
+  }
+
+  // Bring the simulation clock up to `targetSec` seconds since the match
+  // start (matches.started_at). Steps normally while close; after a long gap
+  // (server restart / hibernation) it replays at most `maxSteps` ticks and
+  // then jumps the clock, so a stale room can't burn CPU replaying minutes.
+  advanceTo(targetSec, maxSteps = 1200) {
+    if (this.ended) return;
+    let steps = 0;
+    while (!this.ended && this.elapsed + TICK_DT <= targetSec + 1e-9 && steps < maxSteps) {
+      this.step();
+      steps += 1;
+    }
+    if (!this.ended && targetSec - this.elapsed > TICK_DT) {
+      this.elapsed = targetSec;
+      this._disconnects();
+      this._checkEnd();
+    }
+  }
+
+  serialize() {
+    return {
+      v: 1,
+      matchId: this.matchId,
+      seed: this.seed,
+      durationSec: this.durationSec,
+      maxPlayers: this.maxPlayers,
+      players: [...this.players.values()].map((p) => ({ ...p, cd: { ...p.cd }, input: { ...p.input } })),
+      grenades: this.grenades.map((g) => ({ ...g })),
+      elapsed: this.elapsed,
+      tick: this.tick,
+      ended: this.ended,
+      winnerId: this.winnerId,
+      endReason: this.endReason,
+      rngState: typeof this.rng.getState === "function" ? this.rng.getState() : null,
+    };
+  }
+
+  static restore(data) {
+    const sim = new MatchSimulation({
+      matchId: data.matchId, seed: data.seed,
+      durationSec: data.durationSec, maxPlayers: data.maxPlayers,
+    });
+    sim.players = new Map();
+    for (const p of data.players || []) {
+      sim.players.set(p.id, {
+        ...p,
+        cd: { sword: 0, pistol: 0, sniper: 0, frag: 0, ...(p.cd || {}) },
+        input: { ...emptyInput(), ...(p.input || {}) },
+        everConnected: p.everConnected !== false,
+      });
+    }
+    sim.grenades = (data.grenades || []).map((g) => ({ ...g }));
+    sim.elapsed = Number(data.elapsed) || 0;
+    sim.tick = Number(data.tick) || 0;
+    sim.ended = !!data.ended;
+    sim.winnerId = data.winnerId ?? null;
+    sim.endReason = data.endReason ?? null;
+    if (data.rngState != null && typeof sim.rng.setState === "function") sim.rng.setState(data.rngState);
+    return sim;
   }
 
   resultSummary() {

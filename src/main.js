@@ -1931,7 +1931,10 @@ async function joinPvp(maxPlayers) {
     const data = resp;
 
     // Joined successfully — the deposit is spent; clear it everywhere.
-    savePendingDeposit(null, null);
+    // Exception: `rejoining` means we were returned to a match we were already
+    // in, and the deposit we just sent was NOT consumed — keep it so it can
+    // still be used for a later entry.
+    if (!data.rejoining) savePendingDeposit(null, null);
 
     state.match = {
       id: data.match_id, mode: "pvp", finished: false,

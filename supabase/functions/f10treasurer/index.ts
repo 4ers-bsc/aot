@@ -163,6 +163,41 @@ function getParsedTx(rpc: ReturnType<typeof createRpcPool>, sig: string) {
   }));
 }
 
+
+// Look up a recorded payout signature on chain WITHOUT conflating an RPC
+// failure with "not found". getParsedTransaction resolves to null only when the
+// node definitively has no such transaction; any thrown error (timeout, 429,
+// node lag on every endpoint) is reported as "unknown" so the caller refuses to
+// clear the payout slot instead of re-sending and possibly double-paying.
+async function lookupRecordedTx(
+  rpc: ReturnType<typeof createRpcPool>, sig: string,
+): Promise<{ state: "confirmed" | "failed" | "not_found" | "unknown"; parsed?: any }> {
+  let parsed: any;
+  try {
+    parsed = await getParsedTx(rpc, sig);
+  } catch (err) {
+    console.error("payout reconcile: getTransaction failed", sig, err);
+    return { state: "unknown" };
+  }
+  if (parsed && !parsed.meta?.err) return { state: "confirmed", parsed };
+  if (parsed && parsed.meta?.err) return { state: "failed", parsed };
+  // Not in the parsed-tx view: cross-check signature status (with history)
+  // before believing it never landed.
+  try {
+    const st = await rpc.run((c) => c.getSignatureStatuses([sig], { searchTransactionHistory: true }));
+    const s = st?.value?.[0];
+    if (s) {
+      if (s.err) return { state: "failed" };
+      if (s.confirmationStatus === "confirmed" || s.confirmationStatus === "finalized") return { state: "confirmed" };
+      return { state: "unknown" }; // seen but not yet confirmed — may still land
+    }
+  } catch (err) {
+    console.error("payout reconcile: getSignatureStatuses failed", sig, err);
+    return { state: "unknown" };
+  }
+  return { state: "not_found" };
+}
+
 // ---------------------------------------------------------------------------
 
 // Fix 8: warn loudly if APP_ORIGIN is unset — open CORS in production is a misconfiguration.
@@ -356,12 +391,27 @@ async function processPayout(opts: {
     //                  re-send with a new blockhash could double-pay — refuse.
     //                  An expired blockhash can never be committed, so a resend is
     //                  safe (Solana's equivalent of "the nonce is still free").
+    // If the payouts ledger already has a row for this match, the prize was
+    // paid — return it and never re-send, whatever matches.payout_tx says.
+    {
+      const { data: ledgerRow, error: ledgerLookupErr } = await adminClient
+        .from("payouts").select("payout_tx").eq("match_id", matchId).maybeSingle();
+      if (ledgerLookupErr) return reject("Could not check the payout ledger — try again shortly", 503);
+      if (ledgerRow?.payout_tx) {
+        const totalRaw0        = BigInt(players.length) * entryFeeRaw;
+        const winnerAmountRaw0 = (totalRaw0 * BigInt(winnerShareBps)) / BigInt(10000);
+        console.log(`[f10treasurer] match=${matchId} already has payout ${ledgerRow.payout_tx} in payouts ledger`);
+        return { status: 200, body: { ok: true, payout_tx: ledgerRow.payout_tx, winner_amount: winnerAmountRaw0.toString(), num_players: players.length, decimals, confirmed: true } };
+      }
+    }
+
     const recordedTx = String(matchRow.payout_tx ?? "");
     if (recordedTx && recordedTx !== "pending") {
       const totalRaw        = BigInt(players.length) * entryFeeRaw;
       const winnerAmountRaw = (totalRaw * BigInt(winnerShareBps)) / BigInt(10000);
-      const parsed = await getParsedTx(rpc, recordedTx).catch(() => null);
-      if (parsed && !parsed.meta?.err) {
+      const lookup = await lookupRecordedTx(rpc, recordedTx);
+      const parsed = lookup.state === "confirmed" ? (lookup.parsed ?? { meta: {} }) : null;
+      if (lookup.state === "confirmed") {
         // Already paid. Make sure the audit row exists, then report success.
         const { error: ledgerErr } = await adminClient.from("payouts").upsert({
           match_id: matchId, winner_user_id: winnerUserId, payout_tx: recordedTx,
@@ -371,13 +421,19 @@ async function processPayout(opts: {
         console.log(`[f10treasurer] reconciled match=${matchId} tx=${recordedTx} already confirmed`);
         return { status: 200, body: { ok: true, payout_tx: recordedTx, winner_amount: winnerAmountRaw.toString(), num_players: players.length, decimals, confirmed: true } };
       }
-      if (parsed && parsed.meta?.err) {
+      if (lookup.state === "failed") {
         // Failed on-chain — no tokens moved. Clear only THIS record and resend.
         await adminClient.from("matches")
           .update({ payout_tx: null, payout_blockhash: null, payout_claimed_at: null })
           .eq("id", matchId).eq("payout_tx", recordedTx);
+      } else if (lookup.state === "unknown") {
+        // RPC trouble: we cannot prove the recorded tx is absent. Never clear.
+        return reject(
+          `Could not verify the recorded payout (${recordedTx}) on-chain right now. Try again shortly.`,
+          503,
+        );
       } else {
-        // Not found yet. Decide by whether the recorded blockhash is still valid.
+        // Definitively not found. Decide by whether the recorded blockhash is still valid.
         // While valid, the recorded tx may still confirm, so re-sending risks a
         // second transfer — refuse. If we can't determine the blockhash, refuse
         // too (safe default). An expired blockhash → the recorded tx can never

@@ -15,7 +15,11 @@ export const BODY_R = 0.6;
 export const RIVER_SLOW = 0.5;
 export const RIVER_ATK = 0.5;
 export const PROP_SCALE = 1.25;
-export const FISH_BLOCK_R = 0.85;
+// River fish were scaled to 55% of their previous size in #267, and the client
+// (src/game.js) scaled its fish blocking radius with them. Keep the shared
+// simulation in step so the authoritative server blocks at the same distance.
+export const FISH_SCALE = 0.55;
+export const FISH_BLOCK_R = 0.85 * FISH_SCALE;
 export const ARRIVE = 0.06;
 
 export const TICK_HZ = 20;
