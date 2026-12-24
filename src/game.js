@@ -315,16 +315,16 @@ export function createArenaGame(options) {
           const fade = 1 - edge / 5.5;
           a = Math.round(fade * fade * (packed ? 78 : 52));
         }
-        const lip0 = riverHalfW * 0.92;
-        const lip1 = riverHalfW + 2.4;
+        const lip0 = riverHalfW * 0.98;
+        const lip1 = riverHalfW + 1.7;
         if (minD > lip0 && minD < lip1) {
           const t = 1 - (minD - lip0) / (lip1 - lip0);
-          const lip = Math.round(t * t * 46);
+          const lip = Math.round(t * t * 58);
           if (lip > a) {
             a = lip;
-            r = packed ? 168 : 214;
-            g = packed ? 156 : 216;
-            b = packed ? 146 : 220;
+            r = packed ? 62 : 86;
+            g = packed ? 58 : 90;
+            b = packed ? 64 : 98;
           }
         }
         const i = (y * CS + x) * 4;
@@ -1458,7 +1458,11 @@ export function createArenaGame(options) {
       for (const m of mats) {
         if (seen.has(m)) continue;
         seen.add(m);
-        if (m.map) m.map.dispose();
+        for (const tex of [m.map, m.bumpMap, m.normalMap, m.roughnessMap, m.emissiveMap, m.metalnessMap, m.alphaMap]) {
+          if (!tex || tex.userData?.shared || seen.has(tex)) continue;
+          seen.add(tex);
+          tex.dispose();
+        }
         m.dispose();
       }
     });
@@ -1533,6 +1537,7 @@ export function createArenaGame(options) {
   let riverHalfW = 0;     // half-width of the river for capsule checks
   let riverFish = [];     // swimming fish — meshes live in mapGroup, animated per frame
   let riverPlane = null;  // blood-red river mesh; kept bright independently of arena dimming
+  let riverFlowMaps = null; // shared tileable ripple normal/roughness, scrolled each frame
   let riverNebulaMat = null; // void-nebula overlay material on the water (twinkled each frame)
   let riverMotes = null;     // drifting star motes riding the current { geo, dists, speeds, lats, posAt, mat }
 
@@ -1634,6 +1639,7 @@ export function createArenaGame(options) {
     riverHalfW = 0;
     riverFish = []; // meshes were children of mapGroup — already disposed above
     riverPlane = null;
+    riverFlowMaps = null; // shared maps stay cached; the river material is disposed with the mesh
     riverNebulaMat = null; // overlay mesh was a mapGroup child — already disposed
     riverMotes = null;     // motes Points was a mapGroup child — already disposed
     snowEdge = null;       // snow-edge overlay lived in mapGroup and was disposed above
@@ -1919,6 +1925,89 @@ export function createArenaGame(options) {
       solids.push({ x: x + dirX * span * t, z: z + dirZ * span * t, r: solidR, low: true });
     }
   }
+  const riverFlowCache = new Map();
+  function getRiverFlowMaps(anisotropy, lowQuality) {
+    const size = lowQuality ? 128 : 256;
+    const key = `${size}:${anisotropy}`;
+    if (riverFlowCache.has(key)) return riverFlowCache.get(key);
+    const normal = document.createElement("canvas");
+    const rough = document.createElement("canvas");
+    normal.width = normal.height = rough.width = rough.height = size;
+    const nctx = normal.getContext("2d");
+    const rctx = rough.getContext("2d");
+    const nImg = nctx.createImageData(size, size);
+    const rImg = rctx.createImageData(size, size);
+    const heights = new Float32Array(size * size);
+    const hash = (ix, iy, seed) => {
+      let n = Math.imul(ix | 0, 374761393) ^ Math.imul(iy | 0, 668265263) ^ Math.imul(seed | 0, 1442695041);
+      n = Math.imul(n ^ (n >>> 13), 1274126177);
+      return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+    };
+    const fade = (t) => t * t * (3 - 2 * t);
+    const noise = (x, y, period, seed) => {
+      const x0 = Math.floor(x), y0 = Math.floor(y);
+      const fx = fade(x - x0), fy = fade(y - y0);
+      const wrap = (v) => ((v % period) + period) % period;
+      const v00 = hash(wrap(x0), wrap(y0), seed);
+      const v10 = hash(wrap(x0 + 1), wrap(y0), seed);
+      const v01 = hash(wrap(x0), wrap(y0 + 1), seed);
+      const v11 = hash(wrap(x0 + 1), wrap(y0 + 1), seed);
+      const a = v00 + (v10 - v00) * fx;
+      const b = v01 + (v11 - v01) * fx;
+      return a + (b - a) * fy;
+    };
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const u = (x / size) * 8;
+        const v = (y / size) * 8;
+        const broad = noise(u, v, 8, 21);
+        const fine = noise(u * 2.6, v * 2.6, 21, 37);
+        const ripple = Math.sin((x / size) * Math.PI * 10 + broad * 4.2)
+          + Math.sin((y / size) * Math.PI * 7 - fine * 3.1) * 0.55;
+        heights[y * size + x] = broad * 0.45 + fine * 0.25 + (ripple * 0.5 + 0.5) * 0.3;
+      }
+    }
+    const sample = (x, y) => heights[((y + size) % size) * size + ((x + size) % size)];
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const dx = (sample(x + 1, y) - sample(x - 1, y)) * 3.4;
+        const dy = (sample(x, y + 1) - sample(x, y - 1)) * 3.4;
+        let nx = -dx, ny = -dy, nz = 1;
+        const len = Math.hypot(nx, ny, nz) || 1;
+        nx /= len; ny /= len; nz /= len;
+        const i = (y * size + x) * 4;
+        nImg.data[i] = Math.round((nx * 0.5 + 0.5) * 255);
+        nImg.data[i + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+        nImg.data[i + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+        nImg.data[i + 3] = 255;
+        const h = heights[y * size + x];
+        const rv = Math.round((0.22 + (1 - h) * 0.18) * 255);
+        rImg.data[i] = rImg.data[i + 1] = rImg.data[i + 2] = rv;
+        rImg.data[i + 3] = 255;
+      }
+    }
+    nctx.putImageData(nImg, 0, 0);
+    rctx.putImageData(rImg, 0, 0);
+    const makeShared = (canvas, repeat) => {
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(repeat, repeat);
+      tex.magFilter = THREE.LinearFilter;
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.generateMipmaps = true;
+      tex.anisotropy = anisotropy;
+      tex.userData = tex.userData || {};
+      tex.userData.shared = true;
+      tex.needsUpdate = true;
+      return tex;
+    };
+    const pack = {
+      normal: makeShared(normal, 7.5),
+      roughness: makeShared(rough, 7.5),
+    };
+    riverFlowCache.set(key, pack);
+    return pack;
+  }
   function buildRiver(rng) {
     const hw    = 7 + rng() * 5;                    // half-width 7–12 → river 14–24 u wide
     riverHalfW  = hw;
@@ -2062,7 +2151,7 @@ export function createArenaGame(options) {
           signed = (dx * -abz + dz * abx) / (len || 1);
         }
       }
-      return { along, signed };
+      return { minD, along, signed };
     };
     const clampByte = (v) => Math.max(0, Math.min(255, Math.round(v)));
     for (let y = 0; y < CS; y++) {
@@ -2072,27 +2161,51 @@ export function createArenaGame(options) {
         if (cover <= 0.01) continue;
         const wx = toWorld(x + 0.5);
         const wz = toWorld(y + 0.5);
-        const { along, signed } = nearestRiver(wx, wz);
+        const { minD, along, signed } = nearestRiver(wx, wz);
         const nBroad = riverNoise(wx * 0.22, wz * 0.22);
         const nFine = riverNoise(wx * 0.95 + 17, wz * 0.95 - 9);
+        const nGrain = riverNoise(wx * 2.4 - 4, wz * 2.4 + 6);
         const flow = along * 0.42 + signed * 0.11;
         const ripple = Math.sin(flow + nBroad * 3.4) * 0.55
           + Math.sin(flow * 1.85 - signed * 0.28 + nFine * 2.1) * 0.45;
-        const micro = (nFine - 0.5) * 14 + (nBroad - 0.5) * 8;
-        const sheen = Math.max(0, -ripple) ** 1.6 * 16;
-        const glint = Math.max(0, ripple) ** 2.4 * 9;
-        riverImg.data[i] = clampByte(108 + micro - sheen + glint * 0.55);
-        riverImg.data[i + 1] = clampByte(11 + micro * 0.12 - sheen * 0.18 + glint * 0.08);
-        riverImg.data[i + 2] = clampByte(15 + micro * 0.1 - sheen * 0.12 + glint * 0.1);
+        const current = Math.sin(along * 0.9 + nFine * 2.6) * 0.5 + 0.5;
+        const pocket = Math.max(0, 0.55 - nBroad) * 30;
+        const micro = (nFine - 0.5) * 22 + (nGrain - 0.5) * 16 + (current - 0.5) * 14;
+        const sheen = Math.max(0, -ripple) ** 1.35 * 28;
+        const glint = Math.max(0, ripple) ** 1.9 * 20;
+        // Soft recessed bank: same blood-red family, only a narrow contact shade.
+        const bank = Math.max(0, (minD - hw * 0.86) / (hw * 0.14));
+        const recess = bank * bank * 16;
+        riverImg.data[i] = clampByte(110 + micro - sheen + glint * 0.5 - pocket - recess);
+        riverImg.data[i + 1] = clampByte(12 + micro * 0.12 - sheen * 0.18 + glint * 0.08 - pocket * 0.12 - recess * 0.2);
+        riverImg.data[i + 2] = clampByte(16 + micro * 0.1 - sheen * 0.12 + glint * 0.1 - pocket * 0.1 - recess * 0.16);
         riverImg.data[i + 3] = Math.round(cover * 245);
       }
     }
     rctx.putImageData(riverImg, 0, 0);
 
     const tex   = new THREE.CanvasTexture(rc);
+    tex.magFilter = THREE.LinearFilter;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.generateMipmaps = true;
+    tex.anisotropy = snowAnisotropy;
+    const flowMaps = getRiverFlowMaps(snowAnisotropy, LOW_QUALITY);
+    riverFlowMaps = flowMaps;
     const plane = new THREE.Mesh(
       new THREE.PlaneGeometry(MAP_WORLD, MAP_WORLD),
-      new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }),
+      new THREE.MeshStandardMaterial({
+        map: tex,
+        emissive: 0x7a1016,
+        emissiveIntensity: 0.78,
+        normalMap: flowMaps.normal,
+        normalScale: new THREE.Vector2(0.88, 0.88),
+        roughnessMap: flowMaps.roughness,
+        roughness: 0.3,
+        metalness: 0.08,
+        transparent: true,
+        depthWrite: false,
+        alphaTest: 0.04,
+      }),
     );
     plane.rotation.x = -Math.PI / 2;
     plane.position.y  = 0.05;
@@ -4063,6 +4176,12 @@ export function createArenaGame(options) {
 
     // River void-nebula — twinkle the surface overlay, drift the star motes.
     if (riverNebulaMat) riverNebulaMat.opacity = 0.6 + 0.28 * Math.sin(t * 1.4);
+    if (riverFlowMaps) {
+      riverFlowMaps.normal.offset.x = t * 0.018;
+      riverFlowMaps.normal.offset.y = t * 0.011;
+      riverFlowMaps.roughness.offset.x = t * 0.018;
+      riverFlowMaps.roughness.offset.y = t * 0.011;
+    }
     if (riverMotes) {
       const arr = riverMotes.geo.attributes.position;
       for (let i = 0; i < riverMotes.dists.length; i++) {
@@ -4120,7 +4239,10 @@ export function createArenaGame(options) {
     for (const child of mapGroup.children) {
       child.visible = child.userData.arenaKeep ? true : !!visualFlags.props;
     }
-    if (riverPlane) riverPlane.material.color.setHex(visualFlags.brightRiver ? 0xffffff : 0x6a3030);
+    if (riverPlane) {
+      riverPlane.material.color.setHex(visualFlags.brightRiver ? 0xffffff : 0x6a3030);
+      riverPlane.material.emissiveIntensity = visualFlags.brightRiver ? 0.92 : 0.28;
+    }
     if (riverNebulaMat) riverNebulaMat.opacity = visualFlags.brightRiver ? 0.28 : 0.08;
     for (const fish of riverFish) {
       fish.g.traverse((o) => {

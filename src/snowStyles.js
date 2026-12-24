@@ -87,55 +87,77 @@ function paintPreset(size) {
   const nImg = nctx.createImageData(size, size);
   const rImg = rctx.createImageData(size, size);
   const heights = new Float32Array(size * size);
+  const grains = new Float32Array(size * size);
 
-  const cfg = { period: 6, octaves: 6, seed: 63, bump: 1.35, repeat: 2.8, contrast: 1.05 };
+  const cfg = { period: 6, octaves: 6, seed: 63, bump: 2.15, repeat: 3.15, contrast: 1.12 };
 
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
       const u = (x / size) * cfg.period;
       const v = (y / size) * cfg.period;
-      const broad = fbm(u, v, cfg.period, cfg.seed, 4);
-      const grain = fbm(u * 3.2, v * 3.2, cfg.period * 3, cfg.seed + 8, 3);
-      const h = clamp01(broad * 0.78 + grain * 0.22);
-      heights[y * size + x] = h;
+      const drift = fbm(u, v, cfg.period, cfg.seed, 4);
+      const wind = fbm(u * 1.7 + 2.4, v * 1.7 - 1.1, cfg.period * 2, cfg.seed + 5, 3);
+      const ripple = Math.sin((u * 5 + v * 1.4) * (Math.PI * 2) / cfg.period + wind * 5.2);
+      const dimple = fbm(u * 2.6, v * 2.6, cfg.period * 3, cfg.seed + 11, 3);
+      const powder = fbm(u * 7.4, v * 7.4, cfg.period * 8, cfg.seed + 19, 3);
+      const crystal = hash2(x, y, 91);
+      const grain = powder * 0.72 + crystal * 0.28;
+      const h = clamp01(
+        drift * 0.5
+        + wind * 0.14
+        + (ripple * 0.5 + 0.5) * 0.12
+        + (1 - dimple) * 0.08
+        + grain * 0.16
+      );
+      const i = y * size + x;
+      heights[i] = h;
+      grains[i] = grain;
     }
   }
-
-  const shade = (h) => {
-    const t = clamp01((h - 0.5) * cfg.contrast + 0.5);
-    return [
-      lerp(246, 255, t),
-      lerp(248, 255, t),
-      lerp(250, 255, t),
-    ];
-  };
 
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
       const i = y * size + x;
       const h = heights[i];
-      const [r, g, b] = shade(h);
+      const grain = grains[i];
+      const t = clamp01((h - 0.5) * cfg.contrast + 0.5);
+      let r = lerp(242, 255, t);
+      let g = lerp(245, 255, t);
+      let b = lerp(248, 255, t);
+      // Fine crystalline frost: cool highlights on grain peaks, powdery shade in the pits.
+      const crystal = hash2(x, y, 44);
+      if (crystal > 0.972) {
+        r = lerp(r, 255, 0.7);
+        g = lerp(g, 255, 0.75);
+        b = 255;
+      } else if (crystal < 0.045) {
+        r = lerp(r, 232, 0.28);
+        g = lerp(g, 236, 0.28);
+        b = lerp(b, 242, 0.22);
+      }
+      r = lerp(r, r - 6, (0.5 - grain) * 0.35);
+      g = lerp(g, g - 5, (0.5 - grain) * 0.35);
       const ai = i * 4;
-      aImg.data[ai] = r;
-      aImg.data[ai + 1] = g;
-      aImg.data[ai + 2] = b;
+      aImg.data[ai] = Math.round(clamp01(r / 255) * 255);
+      aImg.data[ai + 1] = Math.round(clamp01(g / 255) * 255);
+      aImg.data[ai + 2] = Math.round(clamp01(b / 255) * 255);
       aImg.data[ai + 3] = 255;
 
       const bv = Math.round(clamp01(h) * 255);
       bImg.data[ai] = bImg.data[ai + 1] = bImg.data[ai + 2] = bv;
       bImg.data[ai + 3] = 255;
 
-      let roughV = 0.78;
-      roughV += (0.5 - h) * 0.08;
-      const glint = hash2(x, y, 17);
-      if (glint > 0.978) roughV -= 0.34;
+      let roughV = 0.7;
+      roughV += (0.52 - h) * 0.16;
+      roughV += (grain - 0.5) * 0.1;
+      if (crystal > 0.978) roughV -= 0.28;
       const rv = Math.round(clamp01(roughV) * 255);
       rImg.data[ai] = rImg.data[ai + 1] = rImg.data[ai + 2] = rv;
       rImg.data[ai + 3] = 255;
     }
   }
 
-  const strength = cfg.bump * 4.2;
+  const strength = cfg.bump * 5.4;
   const sample = (x, y) => heights[((y + size) % size) * size + ((x + size) % size)];
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
@@ -154,27 +176,15 @@ function paintPreset(size) {
     }
   }
 
-  // Sparse natural specks: frozen tufts, twigs, and pebbles. Not static noise.
-  const speckCount = 180;
+  // Sparse frost flecks only — keep the field clean white, never dirty static.
+  const speckCount = 90;
   for (let s = 0; s < speckCount; s++) {
     const sx = Math.floor(hash2(s, 4, 3) * size);
     const sy = Math.floor(hash2(s, 4, 9) * size);
-    const kind = hash2(s, 4, 21);
-    const dark = kind < 0.55 ? [42, 48, 40] : kind < 0.82 ? [58, 52, 46] : [74, 78, 84];
-    const reach = kind < 0.7 ? 1 : 2;
-    for (let oy = -reach; oy <= reach; oy++) {
-      for (let ox = -reach; ox <= reach; ox++) {
-        if (ox * ox + oy * oy > reach * reach) continue;
-        if (hash2(sx + ox, sy + oy, s) < 0.35) continue;
-        const px = (sx + ox + size) % size;
-        const py = (sy + oy + size) % size;
-        const ai = (py * size + px) * 4;
-        const fadeSpeck = 0.55 + hash2(px, py, s) * 0.3;
-        aImg.data[ai] = Math.round(lerp(aImg.data[ai], dark[0], fadeSpeck));
-        aImg.data[ai + 1] = Math.round(lerp(aImg.data[ai + 1], dark[1], fadeSpeck));
-        aImg.data[ai + 2] = Math.round(lerp(aImg.data[ai + 2], dark[2], fadeSpeck));
-      }
-    }
+    const ai = (sy * size + sx) * 4;
+    aImg.data[ai] = Math.min(255, aImg.data[ai] + 4);
+    aImg.data[ai + 1] = Math.min(255, aImg.data[ai + 1] + 5);
+    aImg.data[ai + 2] = 255;
   }
 
   actx.putImageData(aImg, 0, 0);
@@ -191,8 +201,8 @@ export function getSnowPack({ lowQuality = false, anisotropy = 1 } = {}) {
   const painted = paintPreset(size);
   const pack = {
     repeat: painted.cfg.repeat,
-    bumpScale: 0.045,
-    normalScale: 0.42,
+    bumpScale: 0.16,
+    normalScale: 0.98,
     albedo: textureFromCanvas(painted.albedo, painted.cfg.repeat, anisotropy),
     bump: textureFromCanvas(painted.bump, painted.cfg.repeat, anisotropy),
     normal: textureFromCanvas(painted.normal, painted.cfg.repeat, anisotropy),
