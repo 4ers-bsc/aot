@@ -67,6 +67,20 @@
 
   <!-- App loading splash -->
   <div class="app-loading" id="appLoading">
+    <video
+      class="app-loading-video"
+      id="loadingBgVideo"
+      autoplay
+      muted
+      loop
+      playsinline
+      preload="auto"
+      disablepictureinpicture
+      aria-hidden="true"
+    >
+      <source src="/loading-bg.mp4" type="video/mp4" />
+    </video>
+    <div class="app-loading-scrim" aria-hidden="true"></div>
     <div class="app-loading-inner">
       <div class="app-loading-logo-wrap">
         <img src="/logo.png" alt="The Gulag" class="app-loading-logo" />
@@ -80,6 +94,40 @@
       <div class="app-loading-status" id="loadingStatus">Initialising…</div>
     </div>
   </div>
+  <script>
+    (function () {
+      var splash = document.getElementById("appLoading");
+      var video = document.getElementById("loadingBgVideo");
+      if (!splash || !video) return;
+      video.muted = true;
+      video.defaultMuted = true;
+      video.playsInline = true;
+      function splashVisible() {
+        return splash.isConnected && !splash.classList.contains("fade-out");
+      }
+      function syncPlayback() {
+        if (splashVisible()) {
+          var play = video.play();
+          if (play && play.catch) play.catch(function () {});
+        } else {
+          video.pause();
+        }
+      }
+      syncPlayback();
+      var splashWatch = new MutationObserver(syncPlayback);
+      splashWatch.observe(splash, { attributes: true, attributeFilter: ["class"] });
+      var bodyWatch = new MutationObserver(function () {
+        if (!splash.isConnected) {
+          video.pause();
+          splashWatch.disconnect();
+          bodyWatch.disconnect();
+        } else {
+          syncPlayback();
+        }
+      });
+      bodyWatch.observe(document.body, { childList: true });
+    })();
+  </script>
 
   <!-- Boot failsafe: if the app module fails to load or crashes before it can
        remove the splash (dead CDN, blocked script, unsupported browser), show
@@ -104,7 +152,11 @@
       }
       // Resource/script failures can be transient or non-fatal, so wait a beat
       // and only report if the splash is still up (i.e. init() never finished).
-      function deferFail() { setTimeout(function () { bootFail("Failed to start — check your connection and retry."); }, 4000); }
+      function deferFail(event) {
+        // A missing/blocked background clip should not look like a failed boot.
+        if (event && event.target && event.target.id === "loadingBgVideo") return;
+        setTimeout(function () { bootFail("Failed to start — check your connection and retry."); }, 4000);
+      }
       window.addEventListener("error", deferFail, true);
       window.addEventListener("unhandledrejection", deferFail);
       // Watchdog: nothing errored, but the app never came up either.
