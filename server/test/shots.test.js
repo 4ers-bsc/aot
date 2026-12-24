@@ -63,7 +63,7 @@ describe("authoritative shot events", () => {
     assert.equal(typeof shots[0].facing, "number");
   });
 
-  it("exports PROTOCOL_VERSION = 1", () => {
-    assert.equal(PROTOCOL_VERSION, 1);
+  it("exports PROTOCOL_VERSION = 2", () => {
+    assert.equal(PROTOCOL_VERSION, 2);
   });
 });

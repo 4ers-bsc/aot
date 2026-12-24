@@ -326,10 +326,10 @@ export class MatchSimulation {
     }
     const ct = w.chargeTime || 0;
     if (p.dead || !p.input.attack) {
-      // Sniper grace: clients send the attack flag for only ~200 ms after
-      // their own 0.45 s charge, which reset the server charge before it
-      // completed and made the sniper deal no damage. A sniper charge that
-      // has started survives a short release; it still needs a valid target
+      // Sniper grace: a charge that has started survives a short release so a
+      // dropped packet or a cancelled local aim does not instantly wipe it.
+      // Current clients raise attack when the local charge starts, so client
+      // and server charge in parallel. The shot still needs a valid target
       // and still fires at most once per sniper cooldown.
       if (!p.dead && ct > 0 && p.chargeTimer > 0 && (p.chargeGrace || 0) > 0) {
         p.chargeGrace -= dt;

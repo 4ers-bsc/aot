@@ -39,6 +39,26 @@ describe("sniper fires from a short client attack pulse", () => {
     assert.ok(b.hp < PLAYER_HP);
   });
 
+  it("hits when attack is held from the start of the charge", () => {
+    const { sim, b } = duelAt(10);
+    let seq = 0, n = 0;
+    const ticks = Math.ceil((WEAPONS.sniper.chargeTime + 0.15) / TICK_DT) + 2;
+    for (let t = 0; t < ticks; t++) {
+      sim.setInput("a", { seq: ++seq, slot: 4, attack: true, aimX: b.x, aimZ: b.z });
+      sim.step(TICK_DT);
+      n += hits(sim, "sniper").length;
+    }
+    assert.equal(n, 1);
+    assert.ok(b.hp < PLAYER_HP);
+    n = 0;
+    for (let t = 0; t < 10; t++) {
+      sim.setInput("a", { seq: ++seq, slot: 4, attack: true, aimX: b.x, aimZ: b.z });
+      sim.step(TICK_DT);
+      n += hits(sim, "sniper").length;
+    }
+    assert.equal(n, 0, "sniper cannot fire again before its cooldown");
+  });
+
   it("fires once per click and respects the sniper cooldown when held", () => {
     const { sim, b } = duelAt(10);
     let seq = 0, n = 0;

@@ -29,7 +29,9 @@ export const DISCONNECT_GRACE_SEC = 15;
 
 // Wire protocol between the browser client and the Cloudflare match Worker.
 // Bump when welcome / snapshot / event / input shapes change incompatibly.
-export const PROTOCOL_VERSION = 1;
+// v2: tick events are bundled on the snapshot message (`events` array).
+// Clients still accept standalone `{ type: "event" }` frames from older servers.
+export const PROTOCOL_VERSION = 2;
 
 // Matches src/game.js combat-feel dash: 7.2 units over 0.16s, 3.5s cooldown.
 export const DASH_DIST = 7.2;

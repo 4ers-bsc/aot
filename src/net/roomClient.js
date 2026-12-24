@@ -5,7 +5,6 @@
 import { PROTOCOL_VERSION } from "../../shared/sim/constants.js";
 
 const INPUT_HZ_MS = 50;
-const HEARTBEAT_MS = 5000;
 const RECONNECT_MS = 800;
 const MAX_RECONNECTS = 12;
 
@@ -25,7 +24,19 @@ export function tokenProtocol(token) {
   return `token.${token}`;
 }
 
-export function createRoomClient({ url, matchId, getToken, onSnapshot, onEvent, onMatchResult, onStatus, onIntentSent, onProtocolMismatch }) {
+function emitBundledEvents(msg, onEvent) {
+  const events = Array.isArray(msg?.events)
+    ? msg.events
+    : (Array.isArray(msg?.snapshot?.events) ? msg.snapshot.events : null);
+  if (!events || !onEvent) return;
+  for (const ev of events) {
+    try { onEvent(ev); } catch (_) {}
+  }
+}
+
+export function createRoomClient({
+  url, matchId, getToken, getIntent, onSnapshot, onEvent, onMatchResult, onStatus, onIntentSent, onProtocolMismatch,
+}) {
   let ws = null;
   let closed = false;
   let reconnects = 0;
@@ -44,15 +55,28 @@ export function createRoomClient({ url, matchId, getToken, onSnapshot, onEvent, 
     try { ws.send(JSON.stringify(obj)); } catch (_) {}
   }
 
+  function currentIntent() {
+    if (typeof getIntent === "function") {
+      try {
+        const intent = getIntent();
+        if (intent) lastIntent = intent;
+      } catch (_) {}
+    }
+    return lastIntent;
+  }
+
+  function flushIntent() {
+    const intent = currentIntent();
+    if (!intent) return;
+    seq += 1;
+    const payload = { ...intent };
+    send({ type: "input", seq, ...payload });
+    try { onIntentSent?.(payload, performance.now(), seq); } catch (_) {}
+  }
+
   function startLoops() {
     stopLoops();
-    inputTimer = setInterval(() => {
-      if (!lastIntent) return;
-      seq += 1;
-      const intent = { ...lastIntent };
-      send({ type: "input", seq, ...intent });
-      try { onIntentSent?.(intent, performance.now()); } catch (_) {}
-    }, INPUT_HZ_MS);
+    inputTimer = setInterval(flushIntent, INPUT_HZ_MS);
     const ping = () => {
       const t = performance.now();
       pendingPings.set(t, t);
@@ -109,8 +133,10 @@ export function createRoomClient({ url, matchId, getToken, onSnapshot, onEvent, 
           try { onProtocolMismatch?.({ client: PROTOCOL_VERSION, server: serverVer ?? null }); } catch (_) {}
         }
         onSnapshot?.(msg.snapshot || msg);
+        emitBundledEvents(msg, onEvent);
       } else if (msg.type === "snapshot") {
         onSnapshot?.(msg.snapshot || msg);
+        emitBundledEvents(msg, onEvent);
       } else if (msg.type === "event") {
         onEvent?.(msg.event);
       } else if (msg.type === "match_result") {
@@ -142,6 +168,7 @@ export function createRoomClient({ url, matchId, getToken, onSnapshot, onEvent, 
 
   return {
     setIntent(intent) { lastIntent = intent; },
+    flushIntent,
     isConnected() { return connected; },
     getRtt() { return rttMs; },
     close() {

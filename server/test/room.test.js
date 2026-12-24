@@ -2,6 +2,7 @@ import { describe, it, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { MatchSimulation } from "../../shared/sim/engine.js";
 import { TICK_DT, DISCONNECT_GRACE_SEC, FISH_BLOCK_R } from "../../shared/sim/constants.js";
+import { collidesSolid, collidesFish, losBlocked } from "../../shared/sim/arena.js";
 
 // ---- Minimal Durable Object / WebSocket mocks for Node --------------------
 class FakeWS {
@@ -228,6 +229,67 @@ describe("MatchRoom", { timeout: 10000 }, () => {
     const room = new MatchRoom(fakeCtx(), {});
     await connect(room, roomRequest({ userId: "a", seat: 1, roster: roster2, skin: 3 }));
     assert.equal(room.sim.players.get("a").skin, 3);
+    room._teardown();
+  });
+
+  it("bundles tick events on the snapshot message", async () => {
+    const room = new MatchRoom(fakeCtx(), {});
+    await connect(room, roomRequest({ userId: "a", seat: 1, roster: roster2 }));
+    await connect(room, roomRequest({ userId: "b", seat: 2, roster: roster2 }));
+    if (room.tickTimer) { clearInterval(room.tickTimer); room.tickTimer = null; }
+    const a = room.sim.players.get("a");
+    const b = room.sim.players.get("b");
+    const clear = (x, z) => !collidesSolid(room.sim.arena, x, z, 0.7) && !collidesFish(room.sim.arena, x, z, 0.7, 0);
+    outer: for (let x = -40; x <= 30; x += 1) for (let z = -40; z <= 40; z += 1) {
+      let ok = true;
+      for (let k = 0; k <= 10 && ok; k += 0.5) ok = clear(x + k, z);
+      if (ok && !losBlocked(room.sim.arena, x, z, x + 10, z)) {
+        a.x = x; a.z = z; b.x = x + 10; b.z = z;
+        break outer;
+      }
+    }
+    const ws = room.sessions.get("a").ws;
+    ws.sent.length = 0;
+    room.sim.setInput("a", { seq: 1, slot: 3, attack: true, aimX: b.x, aimZ: b.z });
+    room._tick();
+    const snaps = ws.sent.filter((m) => m.type === "snapshot");
+    const standalone = ws.sent.filter((m) => m.type === "event");
+    assert.ok(snaps.length >= 1, "snapshot broadcast");
+    assert.equal(standalone.length, 0, "no standalone event frames");
+    const shotSnap = snaps.find((m) => Array.isArray(m.events) && m.events.some((e) => e.type === "shot"));
+    assert.ok(shotSnap, "shot event bundled on snapshot");
+    assert.equal(shotSnap.snapshot.players.length, 2);
+    room._teardown();
+  });
+
+  it("accepts a discrete attack packet that arrives inside INPUT_MIN_MS", async () => {
+    const room = new MatchRoom(fakeCtx(), {});
+    await connect(room, roomRequest({ userId: "a", seat: 1, roster: roster2 }));
+    const sess = room.sessions.get("a");
+    room._onMessage("a", JSON.stringify({ type: "input", seq: 1, slot: 3, attack: false, moveX: 1 }));
+    room._onMessage("a", JSON.stringify({ type: "input", seq: 2, slot: 3, attack: true, aimX: 1, aimZ: 1 }));
+    assert.equal(room.sim.players.get("a").input.attack, true);
+    assert.equal(room.sim.players.get("a").lastSeq, 2);
+    void sess;
+    room._teardown();
+  });
+
+  it("persists on a ~5s cadence rather than every second", async () => {
+    const storage = fakeStorage();
+    let puts = 0;
+    const origPut = storage.put.bind(storage);
+    storage.put = async (k, v) => { puts += 1; return origPut(k, v); };
+    const room = new MatchRoom(fakeCtx(storage), {});
+    await connect(room, roomRequest({ userId: "a", seat: 1, roster: roster2 }));
+    await connect(room, roomRequest({ userId: "b", seat: 2, roster: roster2 }));
+    if (room.tickTimer) { clearInterval(room.tickTimer); room.tickTimer = null; }
+    const putsAfterConnect = puts;
+    for (let i = 0; i < 40; i++) room._tick();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(puts, putsAfterConnect, "40 ticks (~2s) should not persist again");
+    for (let i = 0; i < 70; i++) room._tick();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.ok(puts > putsAfterConnect, "persist after ~100 ticks");
     room._teardown();
   });
 });

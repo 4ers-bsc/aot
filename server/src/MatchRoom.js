@@ -4,7 +4,7 @@ import { assertMaxPlayers } from "../../shared/sim/rooms.js";
 
 const INPUT_MIN_MS = 20;
 const SETTLE_RETRIES = 4;
-const PERSIST_EVERY_TICKS = 20; // ~1s at 20 Hz
+const PERSIST_EVERY_TICKS = 100; // ~5s at 20 Hz; connect / disconnect / match end still persist immediately
 const STORAGE_KEY = "room";
 
 // Supabase returns timestamptz as ISO-8601, normally with an offset. Treat a
@@ -160,7 +160,7 @@ export class MatchRoom {
       }
     }
 
-    this.sessions.set(userId, { ws: server, lastInputAt: 0 });
+    this.sessions.set(userId, { ws: server, lastInputAt: 0, lastSlot: null });
     // Input sequence numbers restart at 1 for every new client connection
     // (page reload, or a reconnect after the retry budget ran out). Without
     // this reset the stale-sequence check would drop every input from the new
@@ -217,8 +217,8 @@ export class MatchRoom {
     if (!this.sim.ended && this.sim.tick === before) this.sim.step();
     const snap = this.sim.snapshot();
     const events = this.sim.drainEvents();
-    this._broadcast({ type: "snapshot", snapshot: snap });
-    for (const ev of events) this._broadcast({ type: "event", event: ev });
+    // One WebSocket frame per tick: snapshot plus this tick's combat events.
+    this._broadcast({ type: "snapshot", snapshot: snap, events });
     if (this.sim.ended) {
       this._persist().catch(() => {});
       this._settle().catch(() => {});
@@ -241,8 +241,15 @@ export class MatchRoom {
     const sess = this.sessions.get(userId);
     if (!sess) return;
     const now = Date.now();
-    if (now - sess.lastInputAt < INPUT_MIN_MS) return;
+    const slot = Number(msg.slot);
+    const discrete = !!msg.attack || !!msg.dash
+      || (Number.isFinite(slot) && sess.lastSlot != null && slot !== sess.lastSlot);
+    // A regular 50 ms tick can land just before an immediate attack/dash/slot
+    // flush. Dropping that packet would lose the discrete action, so accept it
+    // even inside INPUT_MIN_MS. Non-discrete floods are still rate-limited.
+    if (now - sess.lastInputAt < INPUT_MIN_MS && !discrete) return;
     sess.lastInputAt = now;
+    if (Number.isFinite(slot)) sess.lastSlot = slot;
     this.sim.setInput(userId, msg);
   }
 
@@ -334,4 +341,4 @@ export class MatchRoom {
   }
 }
 
-export { DISCONNECT_GRACE_SEC };
+export { DISCONNECT_GRACE_SEC, PERSIST_EVERY_TICKS, INPUT_MIN_MS };

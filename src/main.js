@@ -2463,6 +2463,7 @@ let roomIntentTimer = null;
 
 function disconnectAuthoritativeRoom() {
   if (roomIntentTimer) { clearInterval(roomIntentTimer); roomIntentTimer = null; }
+  try { game.setNetIntentFlush(null); } catch (_) {}
   try { roomClient?.close(); } catch (_) {}
   roomClient = null;
 }
@@ -2511,8 +2512,9 @@ function connectAuthoritativeRoom() {
       const { data } = await supabase.auth.getSession();
       return data?.session?.access_token || "";
     },
+    getIntent: () => game.collectLocalIntent(),
     onSnapshot: (snap) => game.applyAuthoritativeSnapshot(snap, state.user?.id),
-    onIntentSent: (intent) => game.recordSentIntent(intent),
+    onIntentSent: (intent, _t, seq) => game.recordSentIntent(intent, seq),
     onEvent: (ev) => game.applyAuthoritativeEvent(ev),
     onMatchResult: (msg) => {
       const won = msg?.winnerId === state.user?.id;
@@ -2522,9 +2524,7 @@ function connectAuthoritativeRoom() {
   });
   const client = roomClient;
   game.setNetRttProvider(() => client?.getRtt?.() ?? null);
-  roomIntentTimer = setInterval(() => {
-    try { roomClient?.setIntent(game.collectLocalIntent()); } catch (_) {}
-  }, 50);
+  game.setNetIntentFlush(() => client?.flushIntent?.());
 }
 
 async function beginMatch(skipCountdown = false, startAt = null) {
