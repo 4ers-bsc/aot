@@ -12,6 +12,7 @@ import { escapeHtml } from "./utils.js";
 import { APPEARANCE_PRESETS } from "./appearance.js";
 import { WALL_THEME } from "./wallThemes.js";
 import { getSnowPack, warmSnowPacks } from "./snowStyles.js";
+import { buildOuterTerrain } from "./outerTerrain.js";
 import { initSfx, setSfxEnabled, playSfx, setWaterLoop } from "./sound.js";
 import { generateArena } from "../shared/sim/arena.js";
 import { createInputLog, predictFromSnapshot } from "./net/prediction.js";
@@ -260,6 +261,10 @@ export function createArenaGame(options) {
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
   scene.add(ground);
+
+  // Greyed snowfield + low-poly mountain ridges outside the arena walls.
+  // One static merged mesh = one extra draw call; see outerTerrain.js.
+  scene.add(buildOuterTerrain({ mapHalf: MAP_HALF, ledgeOut: MAP_HALF + 3.2 })); // 3.2 = LEDGE_W
 
   const snowAnisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
   function applySnowStyle() {
