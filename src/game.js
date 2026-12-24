@@ -4020,7 +4020,6 @@ export function createArenaGame(options) {
     recentBlasts.set(key, now);
     playSfx("frag");
     camShake = Math.max(camShake, 0.32);
-    colosseum.userData.cheer?.();
     spawnHitBurst(tx, tz, true);
     const blastR = WEAPONS.frag.blastRadius;
     const flashGeo = new THREE.SphereGeometry(blastR, 8, 6);
@@ -4260,7 +4259,6 @@ export function createArenaGame(options) {
   }
   function killFighter(f) {
     playSfx("dead");
-    colosseum.userData.cheer?.();
     f.dead = true;
     f.moving = false;
     f.deadTimer = f.isPlayer ? 1.8 : 2.2;
@@ -5360,7 +5358,7 @@ export function createArenaGame(options) {
 
     // Animated arena-side effects (frozen aurora hue-shift, snow-sparkle)
     for (const fx of wallFX) fx(t, dt);
-    colosseum.userData.update?.(t, dt, settings.animations);
+    colosseum.userData.update?.(t);
 
     // River fish — glide along the curve, drift across lanes, wiggle the nose
     for (const F of riverFish) {
