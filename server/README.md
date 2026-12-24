@@ -4,6 +4,12 @@ Cloudflare Worker + Durable Object that runs PvP matches when the Vercel client
 sets `VITE_GAME_SERVER_URL`. Auth, matchmaking, escrow, and payouts stay on
 Supabase. Demo mode never talks to this server.
 
+Each active match is a `MatchRoom` Durable Object. The room loads the roster
+from Supabase, seeds the shared simulation in `shared/sim/` from the match id,
+and ticks at 20 Hz. Browsers send inputs only. The server owns movement, hits,
+damage, kills, disconnect grace (15 s), and the winner. When the sim ends, the
+room settles through the service-role RPC `settle_authoritative_match`.
+
 ## Deploy checklist
 
 1. **Secrets** (from `server/`):
@@ -28,8 +34,8 @@ Supabase. Demo mode never talks to this server.
    ```
 
    Set `VITE_GAME_SERVER_URL=wss://ws.gulag.world` (or the workers.dev URL) on
-   Vercel and rebuild. Leave it unset to keep the existing Supabase Realtime
-   path.
+   Vercel and rebuild. Production PvP uses this match server. Leave the
+   variable unset only if you intend the legacy Supabase Realtime fallback.
 
 ## Local
 

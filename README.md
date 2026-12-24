@@ -34,7 +34,7 @@ network" prompt — the cluster follows the RPC endpoint the app uses.
 | `VITE_SOLANA_RPC_URL` | Override the cluster's public RPC (e.g. a dedicated key) | mainnet RPC |
 | `VITE_BUY_GULAG_URL` | "Buy $GULAG" link (e.g. a Jupiter/Raydium swap URL) | token's Solscan page |
 | `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` | Supabase project | — |
-| `VITE_GAME_SERVER_URL` | Authoritative Cloudflare match-room WebSocket origin. Unset = existing Supabase Realtime PvP path | unset |
+| `VITE_GAME_SERVER_URL` | Authoritative Cloudflare match-room WebSocket origin. Production PvP uses this path. Unset = legacy Supabase Realtime PvP fallback | unset |
 
 PvP lobbies are **2-player** and **5-player** only, with **20 rooms per mode**.
 
@@ -92,6 +92,33 @@ balance that won't load or a deposit that won't verify — check this tab first.
 3. **Payout** — `f10treasurer` re-verifies every deposit, atomically claims the
    payout slot, then signs an SPL transfer of 90% of the pot from escrow to the
    winner and records the confirmed signature.
+
+## How a PvP match runs
+
+Auth, matchmaking, escrow, and payouts stay on Supabase. Live PvP combat does
+not: when `VITE_GAME_SERVER_URL` is set, each active match is a Cloudflare
+Durable Object room (`MatchRoom`) that runs the shared simulation in
+`shared/sim/` at 20 Hz.
+
+1. **Connect** — seated players open a WebSocket to `/room/<matchId>`. The
+   Worker checks the Supabase session, confirms the caller holds a seat, and
+   only admits sockets for `active` matches.
+2. **Inputs only** — the browser sends move / aim / weapon / attack / dash.
+   The room applies those inputs to the shared sim. Hits, damage, kills, and
+   the winner are decided on the server. Arena layout and combat variance use
+   deterministic seeds derived from the match id.
+3. **Disconnects** — a dropped fighter has 15 seconds to reconnect. After that
+   grace the room eliminates them. A seat that never connects is treated as
+   disconnected from `started_at`. Leaving a live fight drops the socket; the
+   entry stays in the pot.
+4. **Settlement** — when the sim ends, the room calls the service-role RPC
+   `settle_authoritative_match` with the recorded winner. Clients cannot settle
+   an authoritative match themselves. `f10treasurer` then pays the recorded
+   winner after re-verifying deposits.
+
+Demo matches stay local and never talk to the match server. If
+`VITE_GAME_SERVER_URL` is unset, the client falls back to the older Supabase
+Realtime broadcast path.
 
 ## Home chat & host-run vote
 

@@ -30,10 +30,15 @@ Each file in `cases/` is independent (wrapped in `begin … rollback`) and cover
 | `02_join_reused_deposit` | signature single-use forever (live seat, released seat, own retry), rejoin does not burn a new deposit |
 | `03_join_wrong_wallet` | deposit wallet must equal login wallet, chain-prefix normalisation, nothing consumed on reject |
 | `04_leave_waiting_match` | seat freed + pot decremented, empty lobby closed, gap seat reuse, active match unaffected |
-| `05_finalize_normal_winner` | ledger-derived winner, self-reported HP overridden, stats once, idempotent settlement, stale writes rejected |
-| `06_finalize_disconnect_winner` | stale-heartbeat elimination, walkover, reported-then-left keeps the win |
-| `07_finalize_no_combat_disputed` | disputed (no winner/stats/payout), sweeper backstop, early-report hold-open guard |
-| `08_finalize_impossible_dps` | write-time hard ceiling, DPS-cap forfeit + auto-ban + no rejoin, honest player paid, all-cheater dispute |
+| `05_finalize_normal_winner` | legacy ledger-derived winner, self-reported HP overridden, stats once, idempotent settlement, stale writes rejected |
+| `06_finalize_disconnect_winner` | legacy stale-heartbeat elimination, walkover, reported-then-left keeps the win |
+| `07_finalize_no_combat_disputed` | legacy disputed (no winner/stats/payout), sweeper backstop, early-report hold-open guard |
+| `08_finalize_impossible_dps` | legacy write-time hard ceiling, DPS-cap forfeit + auto-ban + no rejoin, honest player paid, all-cheater dispute |
+
+Live PvP no longer settles through that ledger path. When `VITE_GAME_SERVER_URL`
+is set, the Durable Object room decides the winner in `shared/sim/` and records
+it with `settle_authoritative_match`. Cases 05–08 still cover the SQL fallback
+used when the match-server URL is unset.
 | `09_payout_claims` | winner-only claim, double-claim rejected (pending + completed), stale reservation recovery, released-slot retry |
 
 Requirements: PostgreSQL 14+ server binaries with `pgcrypto`

@@ -9,7 +9,9 @@ export const html = `
           The Gulag is a skill-based, last-one-standing arena where every fighter
           spawns identical and each player pays an equal entry. The winner takes
           90% of the pot; a 10% protocol fee funds operations. This paper describes
-          how the system stays fair and custodial-safe.
+          how the system stays fair and custodial-safe: paid seats are verified
+          on-chain, PvP combat is simulated on an authoritative match server, and
+          only a recorded winner can be paid from escrow.
           Implementation identifiers are intentionally masked.
         </p>
 
@@ -18,12 +20,14 @@ export const html = `
           Every player pays a fixed entry of the in-game token. All entries for a
           match form a single pot. On a verified result the pot is paid to the sole
           survivor, less a 10% protocol fee. Entries are non-refundable once a
-          match is joined — leaving forfeits the payment to the pot.
+          match is joined. Leaving a live fight forfeits the stake to the pot.
+          There is no paid loadout, boost, or other pay-to-win path: every seat
+          buys the same fight.
         </p>
 
         <div class="wp-section">02 · Custody &amp; escrow</div>
         <p class="wp-text">
-          Payments are transferred on-chain into a program-controlled escrow account.
+          Payments are transferred on-chain into an escrow wallet.
           The escrow signer is held only by a privileged server process; it is never
           exposed to the browser. Payouts are the only outflow, and they are gated by
           a verified, finished match with a single confirmed winner.
@@ -47,40 +51,61 @@ export const html = `
 
         <div class="wp-section">04 · Matchmaking &amp; seat allocation</div>
         <p class="wp-text">
-          Joiners are matched into the oldest open lobby of the requested size under a
+          PvP is free-for-all in two modes only: 2-player duels and 5-player
+          skirmishes, with a fixed cap of open rooms in each mode. Joiners are
+          matched into the oldest open lobby of the requested size under a
           row lock, so concurrent joins fan out instead of colliding. Seats are
           assigned to the lowest free index rather than a running count, so a player
           leaving a waiting lobby never creates a gap or a duplicate seat. A lobby
-          activates the instant its final seat is filled.
+          activates the instant its final seat is filled. Demo matches against the
+          computer never touch escrow or the match server.
         </p>
 
-        <div class="wp-section">05 · Authoritative settlement</div>
+        <div class="wp-section">05 · Authoritative match simulation</div>
         <p class="wp-text">
-          The result is decided by the server, never by a client's self-reported
-          outcome. Each player reports only the damage <em>they</em> dealt; the server
-          derives every fighter's surviving health from what <em>others</em> reported,
-          so no client can inflate its own survival. Damage is accepted only within
-          physically-plausible ceilings on rate and total output. The highest-health
-          eligible fighter is crowned. If the ledger cannot produce a clean winner,
-          the match is held for review and nobody is paid.
+          Once a lobby is full, the fight itself runs on an authoritative match
+          server, not in the browsers. Each live match is a dedicated room that
+          steps a shared simulation at 20 ticks per second. Clients send only
+          inputs — move, aim, weapon slot, attack, dash — and receive snapshots
+          of the server's world. The browser predicts local movement for feel and
+          then reconciles to the server; it never decides a hit.
+        </p>
+        <p class="wp-text">
+          The same simulation code builds the arena and resolves combat on the
+          server. Map layout, spawns, and weapon damage variance are drawn from
+          deterministic seeds derived from the match, so every fighter shares one
+          yard and one set of rolls. The server applies movement, line of sight,
+          cooldowns, river penalties, hits, damage, and eliminations. A client
+          cannot inflate its own health, invent a kill, or report a winner.
+        </p>
+        <p class="wp-text">
+          The last fighter standing wins. If the clock expires with more than one
+          survivor, the server ranks remaining health, then damage dealt. The
+          match room then records that winner through a privileged settlement
+          routine that clients cannot call. The recorded result is what unlocks
+          payout.
         </p>
 
-        <div class="wp-section">06 · Anti-manipulation</div>
+        <div class="wp-section">06 · Disconnects, forfeits &amp; anti-manipulation</div>
         <p class="wp-text">The browser and its console are treated as hostile. Enforcement lives on the server in layers:</p>
         <ul class="wp-list">
-          <li><strong>Write-time validation.</strong> Impossible or out-of-context combat records (wrong match state, non-participants, bad timing, output above a hard ceiling) are rejected at the moment they are written.</li>
-          <li><strong>Rate limiting.</strong> Authoritative actions and the admission service are throttled per player to blunt scripted abuse.</li>
-          <li><strong>Forfeit, not void.</strong> A player flagged for impossible output is excluded from winner selection; the best clean player still wins and the cheater forfeits their payment — honest opponents are never punished for someone else's cheating.</li>
+          <li><strong>Inputs, not outcomes.</strong> Impossible movement is clamped to the simulation. Attacks that miss range, line of sight, or cooldown simply do not land. Clients cannot write combat results.</li>
+          <li><strong>Rate limiting.</strong> Match inputs, admission, and other authoritative actions are throttled per player to blunt scripted abuse.</li>
+          <li><strong>Disconnect grace.</strong> A dropped fighter has a short window to reconnect. After that grace the match server eliminates them. A seat that never connects is treated as disconnected from the start and cannot take the pot over someone who played.</li>
+          <li><strong>Leave is a forfeit.</strong> Walking out of a live match drops the connection; after the grace the leaver is eliminated and their entry stays in the pot. Honest opponents are not voided because someone else quit.</li>
           <li><strong>Soft telemetry.</strong> Client-side tamper signals are reported for review only. They never auto-penalize, to avoid false-positive bans on honest players.</li>
         </ul>
 
         <div class="wp-section">07 · Payout integrity</div>
         <p class="wp-text">
-          Before any transfer the payout process re-verifies every payment on-chain,
-          confirms the caller is the recorded winner, and atomically reserves a
-          single payout slot so concurrent or repeated claims cannot double-pay. The
-          escrow transfer is broadcast and then polled to confirmation; the result is
-          recorded with retries so a confirmed transfer is never lost or repeated.
+          After the match server records a winner, the payout process re-verifies
+          every payment on-chain, confirms the caller is the recorded winner, and
+          atomically reserves a single payout slot so concurrent or repeated claims
+          cannot double-pay. The escrow transfer is broadcast and then polled to
+          confirmation; the result is recorded with retries so a confirmed transfer
+          is never lost or repeated. A durable payout queue also records finished
+          matches that still owe a prize, so settlement does not depend solely on
+          the winner remaining on the results screen.
         </p>
 
         <div class="wp-section">08 · Infrastructure resilience</div>
@@ -88,14 +113,16 @@ export const html = `
           On-chain reads and writes are spread across multiple independent chain
           endpoints with round-robin selection and automatic failover, raising
           throughput at peak join times and surviving a single provider being rate
-          limited or unavailable.
+          limited or unavailable. Match-room state is persisted so a room can
+          restore after a restart and continue from the same clock.
         </p>
 
         <div class="wp-section">09 · Security posture</div>
         <ul class="wp-list">
-          <li>Server authority for everything that touches funds or results.</li>
+          <li>Server authority for everything that touches funds, combat, or results.</li>
+          <li>PvP clients send inputs only; the match server owns hits, health, eliminations, and the winner.</li>
           <li>Row-level isolation: a player can only read their own data and only write records attributed to themselves.</li>
-          <li>Least privilege: sensitive routines are restricted to the server role and never granted to clients.</li>
+          <li>Least privilege: sensitive routines, including authoritative settlement, are restricted to the server role and never granted to clients.</li>
           <li>Secrets (escrow signer, service credentials, endpoint keys) live only in the server environment.</li>
         </ul>
 
