@@ -357,7 +357,7 @@ export function buildColosseum({ mapHalf = 50, lowQuality = false } = {}) {
     const mesh = new THREE.InstancedMesh(geo, mat, slots.length);
     mesh.castShadow = false;
     mesh.receiveShadow = false;
-    mesh.frustumCulled = true;
+    mesh.frustumCulled = false;
     slots.forEach((slot, i) => write(slot, i, mesh));
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
