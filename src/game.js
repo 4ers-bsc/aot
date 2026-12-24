@@ -275,30 +275,10 @@ export function createArenaGame(options) {
     applySnowBrightness();
     if (snowEdgeReady) paintSnowEdges();
   }
-  const SNOW_BRIGHT_KEY = "gulag_snow_brightness";
-  const SNOW_BRIGHT_ORDER = ["dim", "med", "bright"];
-  function readSnowBrightness() {
-    try {
-      const saved = localStorage.getItem(SNOW_BRIGHT_KEY);
-      return SNOW_BRIGHT_ORDER.includes(saved) ? saved : "med";
-    } catch (_) {
-      return "med";
-    }
-  }
-  let snowBrightness = readSnowBrightness();
   function applySnowBrightness() {
-    const mat = ground.material;
-    if (snowBrightness === "dim") mat.color.setHex(0x8d96a0);
-    else if (snowBrightness === "bright") mat.color.setRGB(1.16, 1.18, 1.2);
-    else mat.color.setHex(0xffffff);
+    ground.material.color.setRGB(1.16, 1.18, 1.2);
   }
-  function cycleSnowBrightness() {
-    const i = SNOW_BRIGHT_ORDER.indexOf(snowBrightness);
-    snowBrightness = SNOW_BRIGHT_ORDER[(i + 1) % SNOW_BRIGHT_ORDER.length];
-    try { localStorage.setItem(SNOW_BRIGHT_KEY, snowBrightness); } catch (_) {}
-    applySnowBrightness();
-    return snowBrightness;
-  }
+  try { localStorage.removeItem("gulag_snow_brightness"); } catch (_) {}
   // Soft contact shade where the snow meets the wall bases and the crimson path.
   // The path mesh itself stays unchanged; this only feathers the snow beside it.
   let snowEdge = null;
@@ -681,7 +661,7 @@ export function createArenaGame(options) {
         depthWrite: false, opacity: 0.88,
       }));
       glow.position.set(x, FENCE_H + 0.28, z);
-      glow.scale.set(2.8, 2.8, 1);
+      glow.scale.set(5.4, 5.4, 1);
       rampart.add(glow);
       fenceLightObjs.push(glow);
       beaconGlows.push({ sprite: glow, phase });
@@ -703,7 +683,7 @@ export function createArenaGame(options) {
       }
     });
     [[-MAP_HALF, 0], [MAP_HALF, 0], [0, -MAP_HALF], [0, MAP_HALF]].forEach(([x, z]) => {
-      const rim = new THREE.PointLight(0xff2a22, LOW_QUALITY ? 0.35 : 0.55, 18, 2);
+      const rim = new THREE.PointLight(0xff2a22, LOW_QUALITY ? 0.55 : 0.85, 34, 1.45);
       rim.position.set(x, FENCE_H + 0.4, z);
       rampart.add(rim);
       fenceLightObjs.push(rim);
@@ -730,7 +710,7 @@ export function createArenaGame(options) {
         depthWrite: false, opacity: 0.82,
       }));
       glow.position.set(x + ix * 0.55, 1.2, z + iz * 0.55);
-      glow.scale.set(4.2, 3.2, 1);
+      glow.scale.set(7.8, 6.2, 1);
       rampart.add(glow);
       wallLightObjs.push(glow);
     };
@@ -741,7 +721,7 @@ export function createArenaGame(options) {
       placeSconce(MAP_HALF, t, -1, 0);
     }
     [[0, -MAP_HALF + 2.4], [0, MAP_HALF - 2.4], [-MAP_HALF + 2.4, 0], [MAP_HALF - 2.4, 0]].forEach(([x, z]) => {
-      const flood = new THREE.PointLight(0xffb15a, LOW_QUALITY ? 0.7 : 1.15, 22, 2);
+      const flood = new THREE.PointLight(0xffb15a, LOW_QUALITY ? 1.05 : 1.55, 38, 1.45);
       flood.position.set(x, 2.2, z);
       rampart.add(flood);
       wallLightObjs.push(flood);
@@ -767,7 +747,11 @@ export function createArenaGame(options) {
       slab(T_W - 0.6, 0.7, T_W - 0.6, goldMat, x, H + 5.0, z);     // lantern cap
       slab(0.5, 1.5, 0.5, goldMat, x, H + 6.0, z);                 // finial spike
       const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: goldGlowTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.95 }));
-      glow.position.set(x, H + 3.5, z); glow.scale.set(10, 10, 1); rampart.add(glow);
+      glow.position.set(x, H + 3.5, z); glow.scale.set(16, 16, 1); rampart.add(glow);
+      const towerLight = new THREE.PointLight(0xffc56a, LOW_QUALITY ? 0.7 : 1.15, 36, 1.45);
+      towerLight.position.set(x, H + 3.4, z);
+      rampart.add(towerLight);
+      wallLightObjs.push(towerLight);
     });
 
     // -- Hanging cloth banners above the two far walls (they replaced the old
@@ -878,45 +862,33 @@ export function createArenaGame(options) {
     const lightBanner = (grp, wall, w, h) => {
       const inward = wall === "north" ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(1, 0, 0);
       const origin = grp.position.clone();
-      const spot = new THREE.SpotLight(0xffe6bc, LOW_QUALITY ? 3.2 : 5.4, 32, Math.PI / 5.4, 0.38, 1.05);
-      spot.position.copy(origin).addScaledVector(inward, 6.4);
-      spot.position.y = origin.y + h * 0.62 + 1.8;
-      spot.castShadow = false;
-      const target = new THREE.Object3D();
-      target.position.copy(origin);
-      rampart.add(target);
-      spot.target = target;
-      rampart.add(spot);
-      wallLightObjs.push(spot, target);
+      const lampPos = origin.clone().addScaledVector(inward, 0.85);
+      lampPos.y = origin.y + h / 2 + 0.85;
 
-      const housing = mesh(new THREE.BoxGeometry(0.42, 0.18, 0.28), new THREE.MeshStandardMaterial({
-        color: 0x2a2418, roughness: 0.5, metalness: 0.45,
-      }));
-      housing.position.copy(spot.position);
-      housing.lookAt(origin);
+      const housing = new THREE.Mesh(housingGeo, housingMat);
+      housing.position.copy(lampPos);
+      housing.rotation.y = wall === "north" ? 0 : Math.PI / 2;
       rampart.add(housing);
       wallLightObjs.push(housing);
 
-      const bulb = mesh(new THREE.SphereGeometry(0.11, 8, 6), new THREE.MeshStandardMaterial({
-        color: 0xffe0a0, emissive: 0xffc56a, emissiveIntensity: 1.8, roughness: 0.3, metalness: 0.1,
-      }));
-      bulb.position.copy(spot.position).addScaledVector(inward, -0.12);
+      const bulb = new THREE.Mesh(bulbGeo, bulbMat);
+      bulb.position.copy(lampPos).addScaledVector(inward, 0.16);
       rampart.add(bulb);
       wallLightObjs.push(bulb);
 
-      const cone = new THREE.Mesh(
-        new THREE.ConeGeometry(1.15, 6.4, 12, 1, true),
-        new THREE.MeshBasicMaterial({
-          color: 0xffd7a0, transparent: true, opacity: 0.22, depthWrite: false,
-          blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
-        }),
-      );
-      cone.position.copy(spot.position).addScaledVector(inward, -3.1);
-      cone.position.y -= 0.4;
-      cone.lookAt(origin);
-      cone.rotateX(Math.PI / 2);
-      rampart.add(cone);
-      wallLightObjs.push(cone);
+      const glow = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: amberGlowTex, transparent: true, blending: THREE.AdditiveBlending,
+        depthWrite: false, opacity: 0.86,
+      }));
+      glow.position.copy(lampPos).addScaledVector(inward, 0.35);
+      glow.scale.set(8.4, 6.6, 1);
+      rampart.add(glow);
+      wallLightObjs.push(glow);
+
+      const wash = new THREE.PointLight(0xffb15a, LOW_QUALITY ? 1.15 : 1.7, 34, 1.4);
+      wash.position.copy(lampPos).addScaledVector(inward, 0.55);
+      rampart.add(wash);
+      wallLightObjs.push(wash);
     };
 
     // Content painters (drawn on top of the cloth ground) --------------------
@@ -3702,7 +3674,7 @@ export function createArenaGame(options) {
 
   // -- HUD (attached reference set) -----------------------------------------
   const hud = buildHud();
-  const { coords, mmCanvas, hotbar, slots, rivalsEl, fpsEl, pingEl, overlay, renderDistBtn, matchTimerEl, matchNoEl, raiderCountCtrl, raiderCountEl, scorePanel, weaponPanel, keysInfoPanel, muteBtn, snowBrightBtn, dashPill, root: hudRoot } = hud;
+  const { coords, mmCanvas, hotbar, slots, rivalsEl, fpsEl, pingEl, overlay, renderDistBtn, matchTimerEl, matchNoEl, raiderCountCtrl, raiderCountEl, scorePanel, weaponPanel, keysInfoPanel, muteBtn, dashPill, root: hudRoot } = hud;
   let dashArmed = false;
   const pressDash = (e) => {
     e.preventDefault();
@@ -3873,18 +3845,6 @@ export function createArenaGame(options) {
     if (soundToggleEl) soundToggleEl.classList.toggle("on", settings.sound);
   }
   muteBtn.addEventListener("click", () => applySound(!settings.sound));
-  const syncSnowBrightBtn = () => {
-    if (!snowBrightBtn) return;
-    snowBrightBtn.textContent = `SNOW: ${snowBrightness.toUpperCase()}`;
-    snowBrightBtn.setAttribute("aria-label", `Snow brightness ${snowBrightness}`);
-  };
-  syncSnowBrightBtn();
-  snowBrightBtn?.addEventListener("click", (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    cycleSnowBrightness();
-    syncSnowBrightBtn();
-  });
 
   hud.bindSettings({
     settings, applyFog, applyMsaa, refreshHud, onSound: applySound,
@@ -4879,7 +4839,6 @@ function buildHud() {
   add('<button class="gear game-ui" title="Menu">&#9776;</button>');
   const gearBtn = root.querySelector(".gear");
   const muteBtn = add('<button class="mute-btn game-ui" title="Mute sound" aria-pressed="false">&#128266;</button>');
-  const snowBrightBtn = add('<button type="button" class="snow-bright-btn game-ui" id="snowBrightBtn" title="Cycle snow brightness">SNOW: MED</button>');
   const rivalsEl = add('<div class="game-rivals game-ui">--</div>');
   const fpsEl = add('<div class="game-fps game-ui">FPS --</div>');
   const pingEl = add('<div class="game-ping game-ui">-- ms</div>');
@@ -4960,7 +4919,7 @@ function buildHud() {
     });
   }
 
-  return { root, coords, matchTimerEl, matchNoEl, mmCanvas, hotbar, slots, rivalsEl, fpsEl, pingEl, overlay, renderDistBtn, bindSettings, raiderCountCtrl, raiderCountEl, scorePanel, weaponPanel, keysInfoPanel, gearBtn, muteBtn, snowBrightBtn, dashPill };
+  return { root, coords, matchTimerEl, matchNoEl, mmCanvas, hotbar, slots, rivalsEl, fpsEl, pingEl, overlay, renderDistBtn, bindSettings, raiderCountCtrl, raiderCountEl, scorePanel, weaponPanel, keysInfoPanel, gearBtn, muteBtn, dashPill };
 }
 
 function clamp(v, min, max) {

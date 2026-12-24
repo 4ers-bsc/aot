@@ -2506,27 +2506,6 @@ body.in-game .game-hud-root {
 .mute-btn.muted { color: #e25c65; border-color: rgba(226, 92, 101, 0.5); }
 .hud-hidden .mute-btn { display: none !important; }
 
-.snow-bright-btn {
-  position: fixed;
-  top: 112px;
-  left: 16px;
-  z-index: 12;
-  min-width: 92px;
-  height: 28px;
-  padding: 0 10px;
-  border-radius: 8px;
-  background: rgba(38, 7, 9, 0.72);
-  color: #f0d7b0;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  backdrop-filter: blur(6px);
-  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  font-size: 10px;
-  letter-spacing: 0.08em;
-  cursor: pointer;
-}
-.snow-bright-btn:hover { border-color: #b21f29; background: rgba(38, 7, 9, 0.9); }
-.hud-hidden .snow-bright-btn { display: none !important; }
-
 .keys-info-btn {
   position: fixed;
   top: 64px;
@@ -4117,14 +4096,6 @@ body.in-game .log-feed { left: 70px; }
   .slot { width: 42px; height: 42px; font-size: 18px; }
   .slot-icon { width: 26px; height: 26px; }
   .slot .num { font-size: 9px; }
-
-  .snow-bright-btn {
-    top: 96px;
-    left: 10px;
-    min-width: 84px;
-    height: 26px;
-    font-size: 9px;
-  }
 }
 
 /* ===========================================================================
