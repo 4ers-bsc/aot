@@ -900,11 +900,6 @@ function bindUi() {
     document.getElementById(closeId)?.addEventListener("click", () => ov?.classList.remove("show"));
     ov?.addEventListener("pointerdown", (e) => { if (e.target === ov) ov.classList.remove("show"); });
   });
-  // Home/lobby nav menu -> same Settings panel (Outside Terrain controls etc.).
-  document.getElementById("menuSettingsBtn")?.addEventListener("click", () => {
-    closeNavMenu();
-    game.openSettings();
-  });
   document.getElementById("pauseSettingsBtn")?.addEventListener("click", () => {
     els.pauseOverlay.classList.remove("show");
     game.openSettings();

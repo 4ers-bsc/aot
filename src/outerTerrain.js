@@ -1,19 +1,16 @@
-// Lightweight scenery OUTSIDE the arena: an open greyish snowfield that uses
+// Lightweight scenery OUTSIDE the arena: an open blackish snowfield that uses
 // the same snow texture as the arena floor, with sparse clusters of small
 // low-poly mountains, rocky outcrops and snow mounds scattered here and there.
 //
-// Cost profile (built once; live tone/brightness/extent changes only touch
-// material colours, transforms and visibility, never geometry):
-//   * at most THREE draw calls (one at Tight, none at Off):
+// Cost profile (built once, never touched again):
+//   * exactly TWO draw calls:
 //       1. outer snow ground: one flat plane, lit MeshStandardMaterial using
 //          the ALREADY-LOADED arena snow albedo (getSnowPack) with a cool
-//          greyish tint, world-space UVs matched to the arena floor so the
+//          dark charcoal tint, world-space UVs matched to the arena floor so the
 //          snow grain lines up seamlessly. No new textures.
-//       2. sparse near terrain: nearby mountains, outcrops and mounds merged into one
+//       2. sparse terrain: every mountain, outcrop and mound merged into one
 //          non-indexed BufferGeometry with an unlit vertex-coloured
 //          MeshBasicMaterial (flat per-face tones = faceted low-poly look);
-//       3. distant silhouette peaks: same material type, split into their own
-//          mesh so the extent setting can hide them or push them further out.
 //   * no shadow casting/receiving, no transparency;
 //   * static transforms (matrixAutoUpdate off) and no per-frame updates.
 // The snow plane sits below the ledge underside, so nothing z-fights with the
@@ -44,55 +41,13 @@ const smooth = (a, b, x) => {
 // gets the dim night fill (no wall floods), so the tint is boosted above 1 to
 // bring it to a cool greyish snow tone.
 export const OUTER_SNOW_TINT = [1.2, 1.27, 1.36];
+// Locked look (user request): the outside is always blackish — dark charcoal
+// snow that still shows the grain, with dark slate mountains/terrain. Same as
+// the former "blackish" tone at 100% brightness / Normal extent.
+export const OUTER_BLACKISH_SNOW = [0.24, 0.25, 0.29];
+const OUTER_BLACKISH_TERRAIN = [0.34, 0.35, 0.39];
 const SNOW_Y = -0.8;        // below the ledge underside (-0.5) and the arena floor (0)
 const FIELD_HALF = 520;     // extends well past anything the camera can see
-
-// -- Live "Outside Terrain" settings (tone / brightness / extent) -----------
-export const OUTER_TERRAIN_KEY = "f10_outer_terrain_v1";
-export const OUTER_TERRAIN_DEFAULTS = Object.freeze({ tone: "greyish", brightness: 1.0, extent: "normal" });
-export const OUTER_TONES = ["greyish", "blackish"];
-export const OUTER_EXTENTS = ["off", "tight", "normal", "wide"];
-export const OUTER_BRIGHTNESS_MIN = 0.25;
-export const OUTER_BRIGHTNESS_MAX = 1.6;
-
-// Snow tint per tone (multiplied by brightness). greyish = the current cool
-// slate-grey snow; blackish = dark charcoal snow that still shows the grain.
-const SNOW_TONE = {
-  greyish: OUTER_SNOW_TINT,
-  blackish: [0.24, 0.25, 0.29],
-};
-// Terrain mesh uses baked vertex colours, so material.color multiplies them.
-const TERRAIN_TONE = {
-  greyish: [1, 1, 1],
-  blackish: [0.34, 0.35, 0.39],
-};
-// Extent: snow skirt half-size (world units; ledge outer edge ~53) and which
-// terrain tiers are shown. tight = narrow snow border, no terrain.
-const EXTENT = {
-  off:    { snowHalf: 0,   near: false, far: false },
-  tight:  { snowHalf: 78,  near: false, far: false },
-  normal: { snowHalf: FIELD_HALF, near: true, far: true },
-  wide:   { snowHalf: 900, near: true, far: true, farScale: 1.35 },
-};
-
-export function normalizeOuterTerrainConfig(cfg = {}) {
-  const d = OUTER_TERRAIN_DEFAULTS;
-  const b = Number(cfg?.brightness);
-  return {
-    tone: OUTER_TONES.includes(cfg?.tone) ? cfg.tone : d.tone,
-    brightness: Number.isFinite(b) ? Math.max(OUTER_BRIGHTNESS_MIN, Math.min(OUTER_BRIGHTNESS_MAX, b)) : d.brightness,
-    extent: OUTER_EXTENTS.includes(cfg?.extent) ? cfg.extent : d.extent,
-  };
-}
-
-export function loadOuterTerrainConfig() {
-  try { return normalizeOuterTerrainConfig(JSON.parse(localStorage.getItem(OUTER_TERRAIN_KEY) || "null") || {}); }
-  catch (_) { return { ...OUTER_TERRAIN_DEFAULTS }; }
-}
-
-function saveOuterTerrainConfig(cfg) {
-  try { localStorage.setItem(OUTER_TERRAIN_KEY, JSON.stringify(cfg)); } catch (_) { /* private mode */ }
-}
 
 export function buildOuterTerrain({ mapHalf = 50, ledgeOut = 53.2 } = {}) {
   const rand = mulberry32(20261224);
@@ -102,24 +57,20 @@ export function buildOuterTerrain({ mapHalf = 50, ledgeOut = 53.2 } = {}) {
   group.matrixAutoUpdate = false;
   group.updateMatrix();
 
-  // -- 1. Greyish snowy outer ground ------------------------------------------
+  // -- 1. Blackish snowy outer ground ------------------------------------------
   const snowGeo = new THREE.PlaneGeometry(FIELD_HALF * 2, FIELD_HALF * 2);
   snowGeo.rotateX(-Math.PI / 2);
   // Match the arena floor's UVs exactly: the floor is a MAP_WORLD plane rotated
   // -90deg about X, so uv = (x / MAP_WORLD + 0.5, 0.5 - z / MAP_WORLD). The
   // shared texture's own repeat then tiles both surfaces identically.
-  const snowUv = snowGeo.attributes.uv;
-  // Rewritten whenever the skirt is scaled so the snow grain keeps the same
-  // world-space size as the arena floor (no stretching at Tight / Wide).
-  function writeSnowUv(scale) {
-    const p = snowGeo.attributes.position;
-    for (let i = 0; i < p.count; i++) snowUv.setXY(i, (p.getX(i) * scale) / mapWorld + 0.5, 0.5 - (p.getZ(i) * scale) / mapWorld);
-    snowUv.needsUpdate = true;
+  {
+    const p = snowGeo.attributes.position, uv = snowGeo.attributes.uv;
+    for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i) / mapWorld + 0.5, 0.5 - p.getZ(i) / mapWorld);
+    uv.needsUpdate = true;
   }
-  writeSnowUv(1);
   // Lit, so the shared snow normal map produces the same drifts as inside.
   const snowMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 0, fog: false });
-  snowMat.color.setRGB(...OUTER_SNOW_TINT);
+  snowMat.color.setRGB(...OUTER_BLACKISH_SNOW); // locked blackish tone
   const snow = new THREE.Mesh(snowGeo, snowMat);
   snow.name = "outerSnow";
   snow.position.y = SNOW_Y;
@@ -137,7 +88,7 @@ export function buildOuterTerrain({ mapHalf = 50, ledgeOut = 53.2 } = {}) {
     snowMat.normalMap = pack.normal || null;
     const ns = pack.normalScale ?? 1;
     snowMat.normalScale = new THREE.Vector2(ns, ns);
-    applyTone();
+    snowMat.color.setRGB(...OUTER_SNOW_TINT);
     snowMat.needsUpdate = true;
   }
 
@@ -295,83 +246,27 @@ export function buildOuterTerrain({ mapHalf = 50, ledgeOut = 53.2 } = {}) {
   add("rock", 30, 92, 4.5, 3);
 
   // A few distant silhouettes further out, seen when the camera pans.
-  // Everything before this point is the "near" tier (own mesh, one draw call);
-  // the silhouettes go into a second mesh so Wide can push them further out
-  // without moving the near clusters.
-  const nearFloats = pos.length;
   add("peak", -150, -120, 22, 26, 5);
   add("peak", 60, -160, 22, 26, 5);
   add("peak", 160, 40, 20, 22, 5);
   add("peak", -60, 160, 22, 24, 5);
 
-  function makeTerrainMesh(from, to, name) {
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute("position", new THREE.Float32BufferAttribute(pos.slice(from, to), 3));
-    geo.setAttribute("color", new THREE.Float32BufferAttribute(col.slice(from, to), 3));
-    geo.computeBoundingSphere();
-    const m = new THREE.MeshBasicMaterial({ vertexColors: true, fog: false });
-    const mesh = new THREE.Mesh(geo, m);
-    mesh.name = name;
-    mesh.castShadow = false;
-    mesh.receiveShadow = false;
-    mesh.matrixAutoUpdate = false;
-    mesh.updateMatrix();
-    group.add(mesh);
-    return mesh;
-  }
-  const terrain = makeTerrainMesh(0, nearFloats, "outerMountains");
-  const farTerrain = makeTerrainMesh(nearFloats, pos.length, "outerDistantMountains");
-  const mat = terrain.material;
-
-  // -- Live settings ---------------------------------------------------------
-  let config = loadOuterTerrainConfig();
-
-  function applyTone() {
-    const b = config.brightness;
-    const st = SNOW_TONE[config.tone], tt = TERRAIN_TONE[config.tone];
-    snowMat.color.setRGB(st[0] * b, st[1] * b, st[2] * b);
-    mat.color.setRGB(tt[0] * b, tt[1] * b, tt[2] * b);
-    farTerrain.material.color.copy(mat.color);
-  }
-
-  function applyExtent() {
-    const e = EXTENT[config.extent];
-    const on = config.extent !== "off";
-    snow.visible = on;
-    terrain.visible = on && e.near;
-    farTerrain.visible = on && e.far;
-    if (on) {
-      const sc = e.snowHalf / FIELD_HALF;
-      if (snow.scale.x !== sc) {
-        snow.scale.set(sc, 1, sc);
-        snow.updateMatrix();
-        writeSnowUv(sc);
-      }
-    }
-    const fs = e.farScale || 1;
-    if (farTerrain.scale.x !== fs) {
-      // Silhouettes sit far out (cheb >= ~150, radius ~22); scaling about the
-      // origin pushes them outward and keeps their feet on the snow plane.
-      farTerrain.scale.set(fs, 1, fs);
-      farTerrain.updateMatrix();
-    }
-  }
-
-  // Apply a partial config live (no geometry rebuilds). Persists by default.
-  function setConfig(partial = {}, { persist = true } = {}) {
-    config = normalizeOuterTerrainConfig({ ...config, ...partial });
-    applyTone();
-    applyExtent();
-    if (persist) saveOuterTerrainConfig(config);
-    return { ...config };
-  }
-  applyTone();
-  applyExtent();
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
+  geo.computeBoundingSphere();
+  const mat = new THREE.MeshBasicMaterial({ vertexColors: true, fog: false });
+  mat.color.setRGB(...OUTER_BLACKISH_TERRAIN); // locked blackish tone
+  const terrain = new THREE.Mesh(geo, mat);
+  terrain.name = "outerMountains";
+  terrain.castShadow = false;
+  terrain.receiveShadow = false;
+  terrain.matrixAutoUpdate = false;
+  terrain.updateMatrix();
+  group.add(terrain);
 
   const terrainTris = pos.length / 9;
   group.userData.applySnowPack = applySnowPack;
-  group.userData.setConfig = setConfig;
-  group.userData.getConfig = () => ({ ...config });
   group.userData.stats = {
     snowTriangles: 2,
     terrainTriangles: terrainTris,
