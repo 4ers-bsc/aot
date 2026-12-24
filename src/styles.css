@@ -6301,3 +6301,186 @@ body.maintenance-on .admin-overlay { z-index: 100002; }
 @media (max-width: 640px) {
   .dash-pill { bottom: 58px; }
 }
+
+/* ===========================================================================
+   Mobile: no accidental zoom, no rubber-band / pull-to-refresh, safe areas.
+   Desktop layout is unchanged: every rule below is either a no-op on desktop
+   (safe-area insets are 0) or scoped to touch devices / narrow screens.
+   =========================================================================== */
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+/* Buttons, links and HUD controls: taps only, never double-tap-to-zoom.
+   Panning/scrolling still works (manipulation keeps pan). */
+button,
+a,
+label,
+summary,
+[role="button"],
+.slot,
+.dash-pill,
+.rc-btn,
+.nav-menu-item,
+.site-nav,
+.game-hud-root,
+.overlay,
+.game-over,
+.pvp-lobby {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Stop the page from bouncing past its edges or triggering pull-to-refresh.
+   Inner scrollers (modals, lists) keep their own scroll. */
+html,
+body {
+  overscroll-behavior: none;
+}
+body.in-game {
+  overscroll-behavior: none;
+  /* Lock the match view to the visible viewport so the mobile URL bar can't
+     push the bottom HUD (hotbar / dash) off-screen. */
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+}
+body.in-game .arena-mount {
+  height: 100vh;
+  height: 100dvh;
+}
+.overlay,
+.game-over,
+.panel,
+.tab-body,
+.nav-menu {
+  overscroll-behavior: contain;
+}
+
+/* Notch / Dynamic Island / home indicator. env() is 0 on devices without
+   insets, so nothing moves on desktop or older phones. */
+.site-nav {
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-left: calc(28px + env(safe-area-inset-left, 0px));
+  padding-right: calc(28px + env(safe-area-inset-right, 0px));
+  height: calc(64px + env(safe-area-inset-top, 0px));
+}
+.gear {
+  top: calc(16px + env(safe-area-inset-top, 0px));
+  left: calc(16px + env(safe-area-inset-left, 0px));
+}
+.mute-btn {
+  top: calc(64px + env(safe-area-inset-top, 0px));
+  left: calc(16px + env(safe-area-inset-left, 0px));
+}
+.hint,
+.match-timer,
+.match-no {
+  margin-top: env(safe-area-inset-top, 0px);
+}
+.game-rivals,
+.game-fps,
+.game-ping,
+.keys-info-btn,
+.keys-info-panel,
+.raider-count-ctrl {
+  right: calc(18px + env(safe-area-inset-right, 0px));
+}
+.game-rivals { top: calc(16px + env(safe-area-inset-top, 0px)); }
+.game-fps { top: calc(36px + env(safe-area-inset-top, 0px)); }
+.game-ping { top: calc(54px + env(safe-area-inset-top, 0px)); }
+.keys-info-btn { top: calc(64px + env(safe-area-inset-top, 0px)); right: calc(16px + env(safe-area-inset-right, 0px)); }
+.keys-info-panel { top: calc(112px + env(safe-area-inset-top, 0px)); right: calc(16px + env(safe-area-inset-right, 0px)); }
+.raider-count-ctrl { top: calc(78px + env(safe-area-inset-top, 0px)); right: calc(16px + env(safe-area-inset-right, 0px)); }
+
+.hotbar {
+  bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+}
+.dash-pill { bottom: calc(82px + env(safe-area-inset-bottom, 0px)); }
+.game-minimap {
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  left: calc(16px + env(safe-area-inset-left, 0px));
+}
+.coords {
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  right: calc(18px + env(safe-area-inset-right, 0px));
+}
+.mm-label {
+  bottom: calc(182px + env(safe-area-inset-bottom, 0px));
+  left: calc(20px + env(safe-area-inset-left, 0px));
+}
+.wpanel {
+  right: calc(18px + env(safe-area-inset-right, 0px));
+  bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+}
+
+.overlay,
+.game-over,
+.pvp-lobby,
+.onboard-overlay,
+.maintenance-overlay,
+.app-loading {
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}
+
+@media (max-width: 480px) {
+  .site-nav {
+    padding-left: calc(14px + env(safe-area-inset-left, 0px));
+    padding-right: calc(14px + env(safe-area-inset-right, 0px));
+  }
+}
+
+@media (max-width: 640px) {
+  .gear { top: calc(10px + env(safe-area-inset-top, 0px)); left: calc(10px + env(safe-area-inset-left, 0px)); }
+  .mute-btn { top: calc(48px + env(safe-area-inset-top, 0px)); left: calc(10px + env(safe-area-inset-left, 0px)); }
+  .keys-info-btn { top: calc(48px + env(safe-area-inset-top, 0px)); right: calc(10px + env(safe-area-inset-right, 0px)); }
+  .raider-count-ctrl { top: calc(58px + env(safe-area-inset-top, 0px)); right: calc(10px + env(safe-area-inset-right, 0px)); }
+  .game-rivals, .game-fps, .game-ping { right: calc(10px + env(safe-area-inset-right, 0px)); }
+  .game-rivals { top: calc(10px + env(safe-area-inset-top, 0px)); }
+  .game-fps { top: calc(26px + env(safe-area-inset-top, 0px)); }
+  .game-ping { top: calc(40px + env(safe-area-inset-top, 0px)); }
+  .match-timer { top: calc(10px + env(safe-area-inset-top, 0px)); margin-top: 0; }
+  .match-no { top: calc(42px + env(safe-area-inset-top, 0px)); margin-top: 0; }
+  .game-minimap { bottom: calc(68px + env(safe-area-inset-bottom, 0px)); left: calc(10px + env(safe-area-inset-left, 0px)); }
+  .mm-label { bottom: calc(172px + env(safe-area-inset-bottom, 0px)); left: calc(14px + env(safe-area-inset-left, 0px)); }
+  .wpanel { bottom: calc(68px + env(safe-area-inset-bottom, 0px)); right: calc(10px + env(safe-area-inset-right, 0px)); }
+  .hotbar { bottom: calc(10px + env(safe-area-inset-bottom, 0px)); }
+  .dash-pill { bottom: calc(58px + env(safe-area-inset-bottom, 0px)); }
+}
+
+@media (pointer: coarse) and (min-width: 641px) {
+  .dash-pill { bottom: calc(64px + env(safe-area-inset-bottom, 0px)); }
+}
+
+/* iOS Safari zooms the page when a focused field is under 16px. Keep the
+   desktop sizes; only bump fields on touch screens / phones. */
+@media (pointer: coarse), (max-width: 860px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  textarea,
+  select,
+  .lb-filter input,
+  .panel input,
+  .onboard-input,
+  .admin-input,
+  .admin-search-input,
+  .cf-input,
+  .cfg-input,
+  .admin-overlay .admin-input,
+  .admin-overlay .admin-search-input,
+  .admin-overlay .cf-input,
+  .admin-overlay .cfg-input {
+    font-size: 16px;
+  }
+}
+
+/* Short landscape phones: keep modal panels inside the visible height. */
+@media (max-height: 480px) {
+  .panel { max-height: calc(100dvh - 16px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); }
+  .game-over-card { max-height: calc(100dvh - 16px); }
+}

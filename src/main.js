@@ -11,6 +11,7 @@ import { mountViews } from "./views/index.js";
 import { initHomeAnimations } from "./home-anim.js";
 import { initHomeTutorial } from "./tutorial.js";
 import { initAdmin } from "./admin.js";
+import "./mobile-zoom-guard.js";
 import { APPEARANCE_PRESETS } from "./appearance.js";
 import { createRoomClient, gameServerUrl } from "./net/roomClient.js";
 
