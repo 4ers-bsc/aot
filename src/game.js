@@ -262,9 +262,10 @@ export function createArenaGame(options) {
   ground.receiveShadow = true;
   scene.add(ground);
 
-  // Greyed snowfield + low-poly mountain ridges outside the arena walls.
-  // One static merged mesh = one extra draw call; see outerTerrain.js.
-  scene.add(buildOuterTerrain({ mapHalf: MAP_HALF, ledgeOut: MAP_HALF + 3.2 })); // 3.2 = LEDGE_W
+  // Greyish snowy ground + sparse low-poly mountains/terrain outside the arena.
+  // Two static meshes = two extra draw calls; see outerTerrain.js.
+  const outerTerrain = buildOuterTerrain({ mapHalf: MAP_HALF, ledgeOut: MAP_HALF + 3.2 }); // 3.2 = LEDGE_W
+  scene.add(outerTerrain);
 
   const snowAnisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
   function applySnowStyle() {
@@ -281,6 +282,8 @@ export function createArenaGame(options) {
     mat.needsUpdate = true;
     applySnowBrightness();
     if (snowEdgeReady) paintSnowEdges();
+    // Outer snowfield reuses the same already-loaded snow albedo (tinted grey).
+    outerTerrain.userData.applySnowPack(pack);
   }
   function applySnowBrightness() {
     ground.material.color.setRGB(1.16, 1.18, 1.2);
