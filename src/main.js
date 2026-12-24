@@ -10,6 +10,7 @@ import { escapeHtml, tokensFromRaw, formatTokens } from "./utils.js";
 import { mountViews } from "./views/index.js";
 import { initHomeAnimations } from "./home-anim.js";
 import { initHomeTutorial } from "./tutorial.js";
+import { playHomeIntro, shouldPlayHomeIntro, teardownHomeIntro } from "./intro-video.js";
 import { initAdmin } from "./admin.js";
 import "./mobile-zoom-guard.js";
 import { APPEARANCE_PRESETS, SKIN_IDS, normalizeSkin } from "./appearance.js";
@@ -332,6 +333,7 @@ async function isUnderMaintenance() {
 function showMaintenance() {
   const loadingVideo = document.getElementById("loadingBgVideo");
   if (loadingVideo) loadingVideo.pause();
+  teardownHomeIntro();
   document.getElementById("appLoading")?.remove();
   if (document.getElementById("maintenanceOverlay")) return;
   const el = document.createElement("div");
@@ -962,12 +964,22 @@ async function init() {
   clearInterval(tick);
   if (fillEl) { fillEl.style.transition = "width 0.25s ease"; fillEl.style.width = "100%"; }
   if (statusEl) statusEl.textContent = "Ready";
+  const dismissSplash = () => {
+    if (!loadingEl) return;
+    const loadingVideo = document.getElementById("loadingBgVideo");
+    if (loadingVideo) loadingVideo.pause();
+    loadingEl.classList.add("fade-out");
+    setTimeout(() => loadingEl.remove(), 500);
+  };
   setTimeout(() => {
-    if (loadingEl) {
-      const loadingVideo = document.getElementById("loadingBgVideo");
-      if (loadingVideo) loadingVideo.pause();
-      loadingEl.classList.add("fade-out");
-      setTimeout(() => loadingEl.remove(), 500);
+    if (shouldPlayHomeIntro()) {
+      playHomeIntro({ onCovered: dismissSplash }).catch(() => {
+        teardownHomeIntro();
+        dismissSplash();
+      });
+    } else {
+      teardownHomeIntro();
+      dismissSplash();
     }
   }, 350);
 }
