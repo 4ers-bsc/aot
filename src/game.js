@@ -1502,17 +1502,18 @@ export function createArenaGame(options) {
     return mesh;
   }
   function paintMosaic(x, size) {
-    x.fillStyle = "#0818d8";
+    x.fillStyle = "#0614c8";
     x.fillRect(0, 0, size, size);
-    const colors = ["#ff2d9a", "#ff7a1a", "#3dffb0", "#111111", "#ff4ec8", "#7cff6a", "#ff9a3c", "#00e5ff", "#0000cc"];
-    const cell = 4;
+    // Neon mosaic covering nearly every cell so the suit reads as color pixels
+    // from gameplay camera distance. A few cobalt gaps keep the royal-blue base.
+    const colors = ["#ff2d9a", "#ff7a1a", "#3dffb0", "#111111", "#ff4ec8", "#7cff6a", "#ff9a3c", "#00e5ff", "#1a28ff", "#ff2d9a", "#ff7a1a", "#3dffb0"];
+    const cell = 8;
     for (let py = 0; py < size; py += cell) {
       for (let px = 0; px < size; px += cell) {
-        const n = (px * 13 + py * 7 + ((px * py) % 17)) % 11;
-        if (n < 6) {
-          x.fillStyle = colors[n % colors.length];
-          x.fillRect(px, py, cell, cell);
-        }
+        const n = (px * 13 + py * 7 + ((px * py) % 17) + ((px ^ py) * 5)) % 13;
+        if (n === 0) continue;
+        x.fillStyle = colors[n % colors.length];
+        x.fillRect(px, py, cell, cell);
       }
     }
   }
@@ -1551,7 +1552,7 @@ export function createArenaGame(options) {
     x.fillStyle = "#c42828";
     x.fillRect(0, size - 6, size, 4);
   }
-  const MOSAIC_TILE = 0.42;
+  const MOSAIC_TILE = 0.50;
   function mosaicUv(mesh, w, h, d, tex) {
     const uv = mesh.geometry.attributes.uv;
     [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]].forEach(([fu, fv], f) => {
@@ -1560,10 +1561,18 @@ export function createArenaGame(options) {
         uv.setXY(i, ou + uv.getX(i) * fu / MOSAIC_TILE, ov + uv.getY(i) * fv / MOSAIC_TILE);
       }
     });
+    // Color stays white so the canvas map shows true neon hues. emissiveMap
+    // lets those same pixels glow under arena lighting. keepEmissive stops
+    // setFighterBright from copying the white material color into emissive,
+    // which washed the whole suit to solid white in gameplay.
     mesh.material.map = tex;
+    mesh.material.emissiveMap = tex;
     mesh.material.color.setHex(0xffffff);
+    mesh.material.emissive.setHex(0xffffff);
+    mesh.material.emissiveIntensity = 0.38;
     mesh.material.metalness = 0.08;
     mesh.material.roughness = 0.72;
+    mesh.material.userData.keepEmissive = true;
     mesh.material.needsUpdate = true;
     return mesh;
   }
@@ -1814,7 +1823,7 @@ export function createArenaGame(options) {
   // can wrapped in acid-green crackle. Same voxel pipeline and limb pivots as
   // degentx so walk, attack and weapon holds stay shared.
   function buildDegentyBody(P) {
-    const mosaic = makeCanvasTex(64, paintMosaic);
+    const mosaic = makeCanvasTex(128, paintMosaic);
     const suit = (w, h, d, color) => mosaicUv(box(w, h, d, color), w, h, d, mosaic);
     const suitLimb = (w, h, d, color) => {
       const l = limb(w, h, d, color);
@@ -1852,8 +1861,14 @@ export function createArenaGame(options) {
     const bowC = box(0.10, 0.10, 0.06, P.trim); bowC.position.set(0, 1.90, 0.34);
     const bowL = box(0.16, 0.12, 0.05, P.trim); bowL.position.set(-0.12, 1.90, 0.33);
     const bowR = box(0.16, 0.12, 0.05, P.trim); bowR.position.set( 0.12, 1.90, 0.33);
-    bowC.material.map = bowL.material.map = bowR.material.map = camoTex;
-    bowC.material.needsUpdate = bowL.material.needsUpdate = bowR.material.needsUpdate = true;
+    for (const bow of [bowC, bowL, bowR]) {
+      bow.material.map = camoTex;
+      bow.material.color.setHex(0xffffff);
+      bow.material.emissive.setHex(0x6b4423);
+      bow.material.emissiveIntensity = 0.22;
+      bow.material.userData.keepEmissive = true;
+      bow.material.needsUpdate = true;
+    }
 
     // A few raised mosaic pixels so the glitch silhouette reads in 3D
     const fleckA = pixel(0.08, 0.08, 0.08, 0xff2d9a); fleckA.position.set(-0.42, 1.62, 0.32);
@@ -1861,17 +1876,16 @@ export function createArenaGame(options) {
     const fleckC = pixel(0.06, 0.06, 0.06, 0x3dffb0); fleckC.position.set( 0.22, 1.78, 0.32);
     const fleckD = pixel(0.07, 0.07, 0.07, 0x111111); fleckD.position.set(-0.18, 1.18, 0.32);
 
-    // Arms — mosaic sleeves. Right hand is royal blue with a black outline,
-    // gripping the spray can.
+    // Arms — mosaic sleeves and hands. Right hand keeps a black outline
+    // around the mosaic grip holding the spray can.
     const armL = suitLimb(0.28, 0.64, 0.28, P.gi), armR = suitLimb(0.28, 0.64, 0.28, P.gi);
     armL.position.set(-0.68, 1.72, 0); armR.position.set(0.68, 1.72, 0);
     const handL = suit(0.26, 0.22, 0.28, P.gi); handL.position.y = -0.80;
     const handOutline = box(0.32, 0.28, 0.34, 0x050508); handOutline.position.y = -0.80;
-    const handR = box(0.28, 0.24, 0.30, 0x0000aa); handR.position.y = -0.80;
-    handR.material.roughness = 0.7;
-    const fingerA = box(0.06, 0.14, 0.07, 0x0000aa); fingerA.position.set(-0.08, -0.94, 0.10);
-    const fingerB = box(0.06, 0.16, 0.07, 0x0000aa); fingerB.position.set(0.00, -0.96, 0.12);
-    const fingerC = box(0.06, 0.14, 0.07, 0x0000aa); fingerC.position.set(0.08, -0.94, 0.10);
+    const handR = suit(0.28, 0.24, 0.30, P.gi); handR.position.y = -0.80;
+    const fingerA = suit(0.06, 0.14, 0.07, P.gi); fingerA.position.set(-0.08, -0.94, 0.10);
+    const fingerB = suit(0.06, 0.16, 0.07, P.gi); fingerB.position.set(0.00, -0.96, 0.12);
+    const fingerC = suit(0.06, 0.14, 0.07, P.gi); fingerC.position.set(0.08, -0.94, 0.10);
     armL.add(handL); armR.add(handOutline, handR, fingerA, fingerB, fingerC);
 
     // Spray can — black body, acid-green crackle, small red accent at the base
@@ -2070,8 +2084,13 @@ export function createArenaGame(options) {
           m.userData.baseEi = m.emissiveIntensity;
         }
         if (on) {
-          m.emissive.copy(m.color);
-          m.emissiveIntensity = Math.max(m.userData.baseEi || 0, 0.5);
+          if (m.userData.keepEmissive) {
+            m.emissive.setHex(m.userData.baseEm);
+            m.emissiveIntensity = m.userData.baseEi;
+          } else {
+            m.emissive.copy(m.color);
+            m.emissiveIntensity = Math.max(m.userData.baseEi || 0, 0.5);
+          }
         } else {
           m.emissive.setHex(m.userData.baseEm);
           m.emissiveIntensity = m.userData.baseEi;
