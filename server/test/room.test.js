@@ -37,18 +37,23 @@ async function connect(room, req) {
   catch (e) { if (!(e instanceof RangeError && /200 to 599/.test(e.message))) throw e; }
 }
 
-function roomRequest({ userId, seat, roster, status = "active", startedAt = null, maxPlayers = 2 }) {
+function roomRequest({ userId, seat, roster, status = "active", startedAt = null, maxPlayers = 2, skin = null }) {
   const h = new Headers({
     "X-Match-Id": MATCH, "X-User-Id": userId, "X-Seat": String(seat),
     "X-Display-Name": userId, "X-Max-Players": String(maxPlayers),
     "X-Duration-Sec": "300", "X-Match-Status": status, "X-Roster": JSON.stringify(roster),
   });
   if (startedAt) h.set("X-Started-At", startedAt);
+  if (skin != null) h.set("X-Skin", String(skin));
   return new Request("https://do/room", { headers: h });
 }
 const roster2 = [
   { user_id: "a", seat: 1, display_name: "A" },
   { user_id: "b", seat: 2, display_name: "B" },
+];
+const roster2Skins = [
+  { user_id: "a", seat: 1, display_name: "A", skin: 2 },
+  { user_id: "b", seat: 2, display_name: "B", skin: 4 },
 ];
 
 function run(sim, secs) { for (let i = 0; i < Math.round(secs / TICK_DT); i++) sim.step(TICK_DT); }
@@ -205,6 +210,25 @@ describe("MatchRoom", { timeout: 10000 }, () => {
     assert.equal(room2.sim.players.get("a").connected, false);
     room2._teardown();
   });
+
+  it("stores roster skins and fills them on a later connect", async () => {
+    const room = new MatchRoom(fakeCtx(), {});
+    await connect(room, roomRequest({ userId: "a", seat: 1, roster: roster2Skins, skin: 2 }));
+    assert.equal(room.sim.players.get("a").skin, 2);
+    assert.equal(room.sim.players.get("b").skin, 4);
+    const welcome = [...room.sessions.get("a").ws.sent].find((m) => m.type === "welcome");
+    const skins = Object.fromEntries((welcome?.snapshot?.players || []).map((p) => [p.id, p.skin]));
+    assert.equal(skins.a, 2);
+    assert.equal(skins.b, 4);
+    room._teardown();
+  });
+
+  it("updates a connecting player's skin from the X-Skin header", async () => {
+    const room = new MatchRoom(fakeCtx(), {});
+    await connect(room, roomRequest({ userId: "a", seat: 1, roster: roster2, skin: 3 }));
+    assert.equal(room.sim.players.get("a").skin, 3);
+    room._teardown();
+  });
 });
 
 describe("parseStartedAt", () => {
@@ -228,6 +252,12 @@ describe("worker /room", () => {
       return Response.json([{ id: MATCH, status: matchStatus, max_players: 2, duration_seconds: 300, started_at: "2026-12-24T05:00:00+00:00" }]);
     }
     if (u.includes("/rest/v1/match_players")) return Response.json(roster2);
+    if (u.includes("/rest/v1/profiles")) {
+      return Response.json([
+        { user_id: "a", skin_id: 2 },
+        { user_id: "b", skin_id: 4 },
+      ]);
+    }
     if (u.includes("/rest/v1/matches?select=id")) return Response.json([]);
     return new Response("nope", { status: 404 });
   };
@@ -253,6 +283,11 @@ describe("worker /room", () => {
     const f = forwarded.at(-1);
     assert.equal(f.headers.get("X-Started-At"), "2026-12-24T05:00:00+00:00");
     assert.equal(f.headers.get("X-Selected-Protocol"), "token.jwt-a");
+    assert.equal(f.headers.get("X-Skin"), "2");
+    const roster = JSON.parse(f.headers.get("X-Roster") || "[]");
+    assert.equal(roster.find((r) => r.user_id === "a")?.skin, 2);
+    assert.equal(roster.find((r) => r.user_id === "b")?.skin, 4);
+    assert.ok(calls.some((u) => u.includes("/rest/v1/profiles?user_id=in.")));
   });
   it("still accepts the legacy query token during transition", async () => {
     matchStatus = "active";

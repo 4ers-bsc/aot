@@ -21,6 +21,19 @@ function emptyInput() {
   return { moveX: 0, moveZ: 0, aimX: 0, aimZ: 0, slot: 2, attack: false, dash: false, seq: 0 };
 }
 
+// Canonical playable skins: 1 Fighter, 2 Knight, 3 degentx, 4 degenty.
+export const VALID_SKINS = [1, 2, 3, 4];
+
+export function isValidSkin(raw) {
+  if (raw === 1 || raw === 2 || raw === 3 || raw === 4) return true;
+  const s = String(raw ?? "").trim();
+  return s === "1" || s === "2" || s === "3" || s === "4";
+}
+
+export function sanitizeSkin(raw) {
+  return isValidSkin(raw) ? Number(String(raw).trim()) : 1;
+}
+
 export class MatchSimulation {
   constructor({ matchId, seed, durationSec = 300, maxPlayers = 2 } = {}) {
     this.matchId = matchId || "match";
@@ -39,11 +52,12 @@ export class MatchSimulation {
     this.endReason = null;
   }
 
-  addPlayer({ id, seat, name }) {
+  addPlayer({ id, seat, name, skin }) {
     if (!id || this.players.has(id)) return this.players.get(id);
     const sp = spawnForSeat(this.arena, this.matchId, seat ?? this.players.size + 1);
     const p = {
       id, seat: seat ?? this.players.size + 1, name: name || "Fighter",
+      skin: sanitizeSkin(skin),
       x: sp.x, z: sp.z, hp: PLAYER_HP, dead: false,
       facing: 0, slot: 2, weapon: "sword",
       cd: { sword: 0, pistol: 0, sniper: 0, frag: 0 },
@@ -58,6 +72,17 @@ export class MatchSimulation {
       damageDealt: 0,
     };
     this.players.set(id, p);
+    return p;
+  }
+
+  // Fill a missing/invalid skin, or replace it when a later connect reports
+  // a (possibly updated) saved skin. Invalid incoming values never wipe a
+  // skin that is already valid.
+  setSkin(id, skin) {
+    const p = this.players.get(id);
+    if (!p) return null;
+    if (isValidSkin(skin)) p.skin = sanitizeSkin(skin);
+    else if (!isValidSkin(p.skin)) p.skin = 1;
     return p;
   }
 
@@ -126,7 +151,7 @@ export class MatchSimulation {
     const players = [];
     for (const p of this.players.values()) {
       players.push({
-        id: p.id, seat: p.seat, name: p.name,
+        id: p.id, seat: p.seat, name: p.name, skin: sanitizeSkin(p.skin),
         x: +p.x.toFixed(3), z: +p.z.toFixed(3),
         hp: Math.max(0, Math.round(p.hp)),
         facing: +p.facing.toFixed(3),
@@ -494,6 +519,7 @@ export class MatchSimulation {
     for (const p of data.players || []) {
       sim.players.set(p.id, {
         ...p,
+        skin: sanitizeSkin(p.skin),
         cd: { sword: 0, pistol: 0, sniper: 0, frag: 0, ...(p.cd || {}) },
         input: { ...emptyInput(), ...(p.input || {}) },
         chargeGrace: p.chargeGrace || 0,
