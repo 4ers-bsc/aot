@@ -6,9 +6,11 @@
 // Cost profile:
 //   * cavea is weathered stone terrace ledges, plus stairs, rubble, piers,
 //     curved arch rings, attic chunks, braziers and one snow-cap InstancedMesh;
+//   * one extra seat-hugging etch mesh carries the crowned-ape inlay;
 //   * no shadow casters, shared geometries/materials, fog disabled so the
 //     outer rim still reads when the player enables distance fog.
 import * as THREE from "three";
+import { buildEmblemEtchMesh, seatEmblemInk } from "./colosseumEmblem.js";
 
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -257,6 +259,7 @@ export function buildColosseum({ mapHalf = 50, lowQuality = false } = {}) {
 
       const uneven = (rand() - 0.5) * 0.1;
       const h = 0.34 + scaleH * 0.1 + rand() * 0.06;
+      const ink = seatEmblemInk(ang, tier, arc, rMid, TIER_MAX);
       terraceSlots.push({
         x, y: yLedge + h * 0.5 + uneven, z, yaw,
         sx: arc * 0.98,
@@ -265,11 +268,20 @@ export function buildColosseum({ mapHalf = 50, lowQuality = false } = {}) {
         rx: (rand() - 0.5) * 0.05,
         rz: (rand() - 0.5) * 0.04,
         shade: 0.58 + rand() * 0.28,
+        ang, tier, rMid, arc, intact: true, ink,
       });
-      pushSnow(
-        x, yLedge + h + uneven + SNOW_H * 0.5, z, yaw,
-        arc * (0.78 + rand() * 0.16), SNOW_H + rand() * 0.03, TIER_D * (0.62 + rand() * 0.18)
-      );
+      // Keep the visual PRNG aligned: snow size/shade still consume rand()
+      // even when the carved inlay replaces the cap on this seat.
+      const snowSx = arc * (0.78 + rand() * 0.16);
+      const snowSy = SNOW_H + rand() * 0.03;
+      const snowSz = TIER_D * (0.62 + rand() * 0.18);
+      if (ink) rand();
+      else {
+        pushSnow(
+          x, yLedge + h + uneven + SNOW_H * 0.5, z, yaw,
+          snowSx, snowSy, snowSz
+        );
+      }
 
       if (tier === 0 && scaleH > 0.42 && ruin < 0.7 && rand() > 0.28) {
         const py = 0.92 + rand() * 0.12;
@@ -473,7 +485,14 @@ export function buildColosseum({ mapHalf = 50, lowQuality = false } = {}) {
     dummy.scale.set(s.sx, s.sy, s.sz);
     dummy.updateMatrix();
     mesh.setMatrixAt(i, dummy.matrix);
-    mesh.setColorAt(i, color.setRGB(s.shade * 0.92, s.shade * 0.84, s.shade * 0.7));
+    if (s.ink === 1) {
+      color.setRGB(0.62 + s.shade * 0.22, 0.44 + s.shade * 0.16, 0.14 + s.shade * 0.08);
+    } else if (s.ink === 2) {
+      color.setRGB(0.78 + s.shade * 0.16, 0.76 + s.shade * 0.16, 0.70 + s.shade * 0.14);
+    } else {
+      color.setRGB(s.shade * 0.92, s.shade * 0.84, s.shade * 0.7);
+    }
+    mesh.setColorAt(i, color);
   });
 
   fillInstanced(boxGeo, travertineMat, stairSlots, (s, i, mesh) => {
@@ -531,6 +550,9 @@ export function buildColosseum({ mapHalf = 50, lowQuality = false } = {}) {
     mesh.setColorAt(i, color.setRGB(s.shade, s.shade * 1.01, Math.min(1, s.shade * 1.04)));
   });
 
+  const emblemEtch = buildEmblemEtchMesh(terraceSlots, TIER_MAX);
+  if (emblemEtch) group.add(emblemEtch);
+
   const brazierSlots = [];
   for (let i = 0; i < BAYS; i += lowQuality ? 5 : 3) {
     if (rand() < 0.32) continue;
@@ -564,6 +586,7 @@ export function buildColosseum({ mapHalf = 50, lowQuality = false } = {}) {
     summitTiers: TIER_MAX,
     piers: piers.length,
     arches: arches.length,
+    etchQuads: emblemEtch ? emblemEtch.userData.quads : 0,
     drawCalls:
       4 +
       (terraceSlots.length ? 1 : 0) +
@@ -574,7 +597,8 @@ export function buildColosseum({ mapHalf = 50, lowQuality = false } = {}) {
       (arches.length ? 1 : 0) +
       (attic.length ? 1 : 0) +
       (snowSlots.length ? 1 : 0) +
-      (brazierSlots.length ? 1 : 0),
+      (brazierSlots.length ? 1 : 0) +
+      (emblemEtch ? 1 : 0),
     innerR: INNER_R,
     outerR: OUTER_R,
   };
