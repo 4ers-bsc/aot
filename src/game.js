@@ -2412,9 +2412,10 @@ export function createArenaGame(options) {
   let riverHalfW = 0;     // half-width of the river for capsule checks
   let riverFish = [];     // swimming fish — meshes live in mapGroup, animated per frame
   let riverPlane = null;  // blood-red river mesh; kept bright independently of arena dimming
-  let riverFlowMaps = null; // shared tileable ripple normal/roughness, scrolled each frame
+  let riverFlowMaps = null; // shared tileable flow albedo/emissive/normal, scrolled each frame
   let riverNebulaMat = null; // void-nebula overlay material on the water (twinkled each frame)
   let riverMotes = null;     // drifting star motes riding the current { geo, dists, speeds, lats, posAt, mat }
+  let riverFlowTime = 0;     // visual current clock; frozen when settings.animations is off
 
   function makeRng(seedStr) {
     const str = String(seedStr);
@@ -2514,9 +2515,17 @@ export function createArenaGame(options) {
     riverHalfW = 0;
     riverFish = []; // meshes were children of mapGroup — already disposed above
     riverPlane = null;
+    if (riverFlowMaps) {
+      riverFlowMaps.albedo.offset.set(0, 0);
+      riverFlowMaps.emissive.offset.set(0, 0);
+      riverFlowMaps.nebula.offset.set(0, 0);
+      riverFlowMaps.normal.offset.set(0, 0);
+      riverFlowMaps.roughness.offset.set(0, 0);
+    }
     riverFlowMaps = null; // shared maps stay cached; the river material is disposed with the mesh
     riverNebulaMat = null; // overlay mesh was a mapGroup child — already disposed
     riverMotes = null;     // motes Points was a mapGroup child — already disposed
+    riverFlowTime = 0;
     snowEdge = null;       // snow-edge overlay lived in mapGroup and was disposed above
     decoBits = []; // stale queued decoration bits must not leak into the next map
   }
@@ -2801,15 +2810,26 @@ export function createArenaGame(options) {
     }
   }
   const riverFlowCache = new Map();
+  const RIVER_FLOW_TILE = 8; // world units per downstream texture tile
   function getRiverFlowMaps(anisotropy, lowQuality) {
     const size = lowQuality ? 128 : 256;
     const key = `${size}:${anisotropy}`;
     if (riverFlowCache.has(key)) return riverFlowCache.get(key);
+    const albedo = document.createElement("canvas");
+    const emissive = document.createElement("canvas");
+    const nebula = document.createElement("canvas");
     const normal = document.createElement("canvas");
     const rough = document.createElement("canvas");
-    normal.width = normal.height = rough.width = rough.height = size;
+    albedo.width = albedo.height = emissive.width = emissive.height = size;
+    nebula.width = nebula.height = normal.width = normal.height = rough.width = rough.height = size;
+    const actx = albedo.getContext("2d");
+    const ectx = emissive.getContext("2d");
+    const bctx = nebula.getContext("2d");
     const nctx = normal.getContext("2d");
     const rctx = rough.getContext("2d");
+    const aImg = actx.createImageData(size, size);
+    const eImg = ectx.createImageData(size, size);
+    const bImg = bctx.createImageData(size, size);
     const nImg = nctx.createImageData(size, size);
     const rImg = rctx.createImageData(size, size);
     const heights = new Float32Array(size * size);
@@ -2831,22 +2851,64 @@ export function createArenaGame(options) {
       const b = v01 + (v11 - v01) * fx;
       return a + (b - a) * fy;
     };
+    const clampByte = (v) => Math.max(0, Math.min(255, Math.round(v)));
+    const smooth = (e0, e1, x) => {
+      const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0 || 1e-6)));
+      return t * t * (3 - 2 * t);
+    };
     for (let y = 0; y < size; y++) {
+      const v = (y + 0.5) / size; // 0..1 bank-to-bank
+      const bank = Math.max(smooth(0.16, 0.0, v), smooth(0.84, 1.0, v));
       for (let x = 0; x < size; x++) {
-        const u = (x / size) * 8;
-        const v = (y / size) * 8;
-        const broad = noise(u, v, 8, 21);
-        const fine = noise(u * 2.6, v * 2.6, 21, 37);
-        const ripple = Math.sin((x / size) * Math.PI * 10 + broad * 4.2)
-          + Math.sin((y / size) * Math.PI * 7 - fine * 3.1) * 0.55;
-        heights[y * size + x] = broad * 0.45 + fine * 0.25 + (ripple * 0.5 + 0.5) * 0.3;
+        const u = (x + 0.5) / size; // 0..1 downstream, tileable
+        const broad = noise(u * 6, v * 4, 6, 21);
+        const fine = noise(u * 14, v * 9, 14, 37);
+        const grain = noise(u * 28, v * 18, 28, 53);
+        // Dual-layer current: long downstream streaks plus a faster ripple train.
+        const streakA = Math.sin((u * 9 + v * 0.55 + broad * 0.35) * Math.PI * 2);
+        const streakB = Math.sin((u * 17 - v * 1.15 + fine * 0.55) * Math.PI * 2);
+        const band = Math.sin((u * 3 + broad * 0.4) * Math.PI * 2);
+        const ripple = streakA * 0.58 + streakB * 0.42;
+        const foamN = noise(u * 11, v * 7, 11, 71);
+        const foam = bank * (0.42 + 0.58 * foamN) * (0.55 + 0.45 * (ripple * 0.5 + 0.5));
+        const glint = Math.max(0, streakB) ** 5 * (0.35 + 0.65 * fine) * (1 - bank * 0.35);
+        const current = ripple * 0.5 + 0.5;
+        heights[y * size + x] = broad * 0.28 + fine * 0.18 + current * 0.34 + foam * 0.2;
+
+        const i = (y * size + x) * 4;
+        const shade = (band * 11) + (current - 0.5) * 22 + (fine - 0.5) * 10 + (grain - 0.5) * 6;
+        let r = 70 + shade - foam * 8;
+        let g = 8 + shade * 0.12 + foam * 92;
+        let b = 11 + shade * 0.1 + foam * 88;
+        r = r + foam * 118 + glint * 70;
+        g = g + foam * 78 + glint * 42;
+        b = b + foam * 74 + glint * 38;
+        aImg.data[i] = clampByte(r);
+        aImg.data[i + 1] = clampByte(g);
+        aImg.data[i + 2] = clampByte(b);
+        aImg.data[i + 3] = 255;
+
+        const glow = glint * 210 + foam * 96 + Math.max(0, streakA) ** 3 * 48;
+        eImg.data[i] = clampByte(18 + glow * 0.95 + foam * 40);
+        eImg.data[i + 1] = clampByte(4 + glow * 0.42 + foam * 28);
+        eImg.data[i + 2] = clampByte(6 + glow * 0.38 + foam * 26);
+        eImg.data[i + 3] = 255;
+
+        const star = hash(x, y, 91);
+        const spark = star > 0.992 ? (star - 0.992) / 0.008 : 0;
+        const drift = Math.max(0, Math.sin((u * 7 + v * 0.3) * Math.PI * 2)) ** 4 * 0.35;
+        bImg.data[i] = clampByte(spark * 210 + drift * 70 + foam * 28);
+        bImg.data[i + 1] = clampByte(spark * 70 + drift * 16 + foam * 10);
+        bImg.data[i + 2] = clampByte(spark * 78 + drift * 18 + foam * 12);
+        bImg.data[i + 3] = 255;
       }
     }
-    const sample = (x, y) => heights[((y + size) % size) * size + ((x + size) % size)];
+    const sample = (x, y) => heights[y * size + ((x + size) % size)];
     for (let y = 0; y < size; y++) {
+      const y0 = Math.max(0, y - 1), y1 = Math.min(size - 1, y + 1);
       for (let x = 0; x < size; x++) {
-        const dx = (sample(x + 1, y) - sample(x - 1, y)) * 3.4;
-        const dy = (sample(x, y + 1) - sample(x, y - 1)) * 3.4;
+        const dx = (sample(x + 1, y) - sample(x - 1, y)) * 3.6;
+        const dy = (heights[y1 * size + x] - heights[y0 * size + x]) * 3.6;
         let nx = -dx, ny = -dy, nz = 1;
         const len = Math.hypot(nx, ny, nz) || 1;
         nx /= len; ny /= len; nz /= len;
@@ -2856,17 +2918,21 @@ export function createArenaGame(options) {
         nImg.data[i + 2] = Math.round((nz * 0.5 + 0.5) * 255);
         nImg.data[i + 3] = 255;
         const h = heights[y * size + x];
-        const rv = Math.round((0.22 + (1 - h) * 0.18) * 255);
+        const rv = Math.round((0.18 + (1 - h) * 0.22) * 255);
         rImg.data[i] = rImg.data[i + 1] = rImg.data[i + 2] = rv;
         rImg.data[i + 3] = 255;
       }
     }
+    actx.putImageData(aImg, 0, 0);
+    ectx.putImageData(eImg, 0, 0);
+    bctx.putImageData(bImg, 0, 0);
     nctx.putImageData(nImg, 0, 0);
     rctx.putImageData(rImg, 0, 0);
-    const makeShared = (canvas, repeat) => {
+    const makeShared = (canvas) => {
       const tex = new THREE.CanvasTexture(canvas);
-      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-      tex.repeat.set(repeat, repeat);
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.ClampToEdgeWrapping;
+      tex.repeat.set(1, 1);
       tex.magFilter = THREE.LinearFilter;
       tex.minFilter = THREE.LinearMipmapLinearFilter;
       tex.generateMipmaps = true;
@@ -2877,11 +2943,88 @@ export function createArenaGame(options) {
       return tex;
     };
     const pack = {
-      normal: makeShared(normal, 7.5),
-      roughness: makeShared(rough, 7.5),
+      albedo: makeShared(albedo),
+      emissive: makeShared(emissive),
+      nebula: makeShared(nebula),
+      normal: makeShared(normal),
+      roughness: makeShared(rough),
     };
     riverFlowCache.set(key, pack);
     return pack;
+  }
+  // Ribbon along the sampled centre-line: U follows arc-length (downstream),
+  // V runs bank-to-bank, so scrolling maps travel with the bends.
+  function makeRiverRibbonGeometry(sampledPts, halfW) {
+    const path = [];
+    const maxStep = 0.7;
+    path.push({ x: sampledPts[0].x, z: sampledPts[0].z });
+    for (let i = 1; i < sampledPts.length; i++) {
+      const a = sampledPts[i - 1], b = sampledPts[i];
+      const dist = Math.hypot(b.x - a.x, b.z - a.z);
+      const n = Math.max(1, Math.ceil(dist / maxStep));
+      for (let s = 1; s <= n; s++) {
+        const t = s / n;
+        path.push({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t });
+      }
+    }
+    const n = path.length;
+    const cum = [0];
+    for (let i = 1; i < n; i++) {
+      cum.push(cum[i - 1] + Math.hypot(path[i].x - path[i - 1].x, path[i].z - path[i - 1].z));
+    }
+    const tan = [];
+    for (let i = 0; i < n; i++) {
+      const prev = path[Math.max(0, i - 1)];
+      const next = path[Math.min(n - 1, i + 1)];
+      let dx = next.x - prev.x, dz = next.z - prev.z;
+      const len = Math.hypot(dx, dz) || 1;
+      tan.push({ x: dx / len, z: dz / len });
+    }
+    const positions = [];
+    const uvs = [];
+    const indices = [];
+    const pushVert = (x, z, u, v) => {
+      positions.push(x, 0, z);
+      uvs.push(u, v);
+      return (positions.length / 3) - 1;
+    };
+    for (let i = 0; i < n; i++) {
+      const p = path[i], t = tan[i];
+      const px = -t.z, pz = t.x;
+      const u = cum[i] / RIVER_FLOW_TILE;
+      pushVert(p.x + px * halfW, p.z + pz * halfW, u, 1);
+      pushVert(p.x - px * halfW, p.z - pz * halfW, u, 0);
+    }
+    for (let i = 0; i < n - 1; i++) {
+      const l0 = i * 2, r0 = l0 + 1, l1 = l0 + 2, r1 = l0 + 3;
+      indices.push(l0, l1, r0, r0, l1, r1);
+    }
+    const addCap = (origin, tx, tz, u, start) => {
+      const px = -tz, pz = tx;
+      const cx = origin.x, cz = origin.z;
+      const centre = pushVert(cx, cz, u, 0.5);
+      const segs = 10;
+      const ring = [];
+      for (let s = 0; s <= segs; s++) {
+        const a = (s / segs) * Math.PI;
+        const side = start ? -1 : 1;
+        const ox = (px * Math.cos(a) + tx * Math.sin(a) * side) * halfW;
+        const oz = (pz * Math.cos(a) + tz * Math.sin(a) * side) * halfW;
+        ring.push(pushVert(cx + ox, cz + oz, u, 1 - s / segs));
+      }
+      for (let s = 0; s < segs; s++) {
+        if (start) indices.push(centre, ring[s + 1], ring[s]);
+        else indices.push(centre, ring[s], ring[s + 1]);
+      }
+    };
+    addCap(path[0], tan[0].x, tan[0].z, 0, true);
+    addCap(path[n - 1], tan[n - 1].x, tan[n - 1].z, cum[n - 1] / RIVER_FLOW_TILE, false);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    return geo;
   }
   function buildRiver(rng) {
     const hw    = 7 + rng() * 5;                    // half-width 7–12 → river 14–24 u wide
@@ -2940,204 +3083,56 @@ export function createArenaGame(options) {
     sampledPts.push(wps[wps.length - 1]);
     riverSegments = sampledPts;
 
-    // Smooth Catmull-Rom bezier canvas texture — organic rounded edges.
-    const CS  = 512;
-    const rc  = document.createElement("canvas");
-    rc.width  = CS; rc.height = CS;
-    const rctx = rc.getContext("2d");
-
-    const toU = (wx) => (wx + MAP_HALF) / MAP_WORLD * CS;
-    const toV = (wz) => (wz + MAP_HALF) / MAP_WORLD * CS;
-    const pts  = wps.map((wp) => ({ u: toU(wp.x), v: toV(wp.z) }));
-    const lw   = hw * 2 / MAP_WORLD * CS;
-
-    const crBez = (i) => {
-      const p0 = pts[Math.max(0, i - 1)];
-      const p1 = pts[i];
-      const p2 = pts[i + 1];
-      const p3 = pts[Math.min(pts.length - 1, i + 2)];
-      return {
-        cp1u: p1.u + (p2.u - p0.u) / 6, cp1v: p1.v + (p2.v - p0.v) / 6,
-        cp2u: p2.u - (p3.u - p1.u) / 6, cp2v: p2.v - (p3.v - p1.v) / 6,
-      };
-    };
-    const drawPath = () => {
-      rctx.beginPath();
-      rctx.moveTo(pts[0].u, pts[0].v);
-      for (let i = 0; i < pts.length - 1; i++) {
-        const { cp1u, cp1v, cp2u, cp2v } = crBez(i);
-        rctx.bezierCurveTo(cp1u, cp1v, cp2u, cp2v, pts[i + 1].u, pts[i + 1].v);
-      }
-    };
-
-    // One unified blood-red channel, bank to bank. Fine ripples, micro-variation,
-    // and a soft wet sheen are baked into the same fill so the river never
-    // reads as two stacked bands.
-    rctx.clearRect(0, 0, CS, CS);
-    rctx.save();
-    rctx.strokeStyle = "#ffffff";
-    rctx.lineWidth = lw;
-    rctx.lineCap = "round";
-    rctx.lineJoin = "round";
-    drawPath();
-    rctx.stroke();
-    rctx.restore();
-
-    const mask = rctx.getImageData(0, 0, CS, CS);
-    const riverImg = rctx.createImageData(CS, CS);
-    const toWorld = (p) => (p / CS) * MAP_WORLD - MAP_HALF;
-    const riverHash = (ix, iy) => {
-      let n = Math.imul(ix | 0, 374761393) ^ Math.imul(iy | 0, 668265263) ^ 0x9e3779b9;
-      n = Math.imul(n ^ (n >>> 13), 1274126177);
-      return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
-    };
-    const riverNoise = (x, y) => {
-      const x0 = Math.floor(x), y0 = Math.floor(y);
-      const fx = x - x0, fy = y - y0;
-      const sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
-      const v00 = riverHash(x0, y0), v10 = riverHash(x0 + 1, y0);
-      const v01 = riverHash(x0, y0 + 1), v11 = riverHash(x0 + 1, y0 + 1);
-      const a = v00 + (v10 - v00) * sx;
-      const b = v01 + (v11 - v01) * sx;
-      return a + (b - a) * sy;
-    };
-    const riverCum = [0];
-    for (let i = 1; i < sampledPts.length; i++) {
-      riverCum.push(riverCum[i - 1] + Math.hypot(
-        sampledPts[i].x - sampledPts[i - 1].x,
-        sampledPts[i].z - sampledPts[i - 1].z
-      ));
-    }
-    const nearestRiver = (wx, wz) => {
-      let minD = Infinity, along = 0, signed = 0;
-      for (let i = 0; i < sampledPts.length - 1; i++) {
-        const a = sampledPts[i], b = sampledPts[i + 1];
-        const abx = b.x - a.x, abz = b.z - a.z;
-        const len2 = abx * abx + abz * abz || 1e-6;
-        let t = ((wx - a.x) * abx + (wz - a.z) * abz) / len2;
-        t = Math.max(0, Math.min(1, t));
-        const px = a.x + abx * t, pz = a.z + abz * t;
-        const dx = wx - px, dz = wz - pz;
-        const d = Math.hypot(dx, dz);
-        if (d < minD) {
-          minD = d;
-          const len = Math.sqrt(len2);
-          along = riverCum[i] + t * len;
-          signed = (dx * -abz + dz * abx) / (len || 1);
-        }
-      }
-      return { minD, along, signed };
-    };
-    const clampByte = (v) => Math.max(0, Math.min(255, Math.round(v)));
-    for (let y = 0; y < CS; y++) {
-      for (let x = 0; x < CS; x++) {
-        const i = (y * CS + x) * 4;
-        const cover = mask.data[i + 3] / 255;
-        if (cover <= 0.01) continue;
-        const wx = toWorld(x + 0.5);
-        const wz = toWorld(y + 0.5);
-        const { minD, along, signed } = nearestRiver(wx, wz);
-        const nBroad = riverNoise(wx * 0.22, wz * 0.22);
-        const nFine = riverNoise(wx * 0.95 + 17, wz * 0.95 - 9);
-        const nGrain = riverNoise(wx * 2.4 - 4, wz * 2.4 + 6);
-        const flow = along * 0.42 + signed * 0.11;
-        const ripple = Math.sin(flow + nBroad * 3.4) * 0.55
-          + Math.sin(flow * 1.85 - signed * 0.28 + nFine * 2.1) * 0.45;
-        const current = Math.sin(along * 0.9 + nFine * 2.6) * 0.5 + 0.5;
-        const pocket = Math.max(0, 0.55 - nBroad) * 18;
-        const micro = (nFine - 0.5) * 14 + (nGrain - 0.5) * 10 + (current - 0.5) * 9;
-        const sheen = Math.max(0, -ripple) ** 1.35 * 16;
-        const glint = Math.max(0, ripple) ** 1.9 * 12;
-        // Soft recessed bank: same blood-red family, only a narrow contact shade.
-        const bank = Math.max(0, (minD - hw * 0.86) / (hw * 0.14));
-        const recess = bank * bank * 12;
-        riverImg.data[i] = clampByte(68 + micro - sheen + glint * 0.5 - pocket - recess);
-        riverImg.data[i + 1] = clampByte(7 + micro * 0.1 - sheen * 0.14 + glint * 0.06 - pocket * 0.1 - recess * 0.16);
-        riverImg.data[i + 2] = clampByte(10 + micro * 0.08 - sheen * 0.1 + glint * 0.07 - pocket * 0.08 - recess * 0.12);
-        riverImg.data[i + 3] = Math.round(cover * 245);
-      }
-    }
-    rctx.putImageData(riverImg, 0, 0);
-
-    const tex   = new THREE.CanvasTexture(rc);
-    tex.magFilter = THREE.LinearFilter;
-    tex.minFilter = THREE.LinearMipmapLinearFilter;
-    tex.generateMipmaps = true;
-    tex.anisotropy = snowAnisotropy;
+    // Ribbon water: UVs follow arc-length so the current travels the bends
+    // instead of sliding in world X/Z. Shared cached maps keep generateMap /
+    // clearMap from leaking GPU memory on match resets.
     const flowMaps = getRiverFlowMaps(snowAnisotropy, LOW_QUALITY);
     riverFlowMaps = flowMaps;
+    const ribbonGeo = makeRiverRibbonGeometry(sampledPts, hw);
     const plane = new THREE.Mesh(
-      new THREE.PlaneGeometry(MAP_WORLD, MAP_WORLD),
+      ribbonGeo,
       new THREE.MeshStandardMaterial({
-        map: tex,
-        emissive: 0x3a060a,
+        map: flowMaps.albedo,
+        emissive: 0xffffff,
+        emissiveMap: flowMaps.emissive,
         emissiveIntensity: 0.4,
         normalMap: flowMaps.normal,
-        normalScale: new THREE.Vector2(0.88, 0.88),
+        normalScale: new THREE.Vector2(0.78, 0.78),
         roughnessMap: flowMaps.roughness,
         roughness: 0.3,
-        metalness: 0.08,
-        transparent: true,
-        depthWrite: false,
-        alphaTest: 0.04,
+        metalness: 0.1,
       }),
     );
-    plane.rotation.x = -Math.PI / 2;
     plane.position.y  = 0.05;
     plane.receiveShadow = false;
     plane.userData.arenaKeep = true;
     riverPlane = plane;
     mapGroup.add(plane);
 
-    // -- Void-nebula overlay — the same blue as the water above, reimagined as
-    // a drifting, twinkling starfield. Painted full-canvas, then masked to the
-    // river band and laid over the surface with additive blending so the
-    // water's own color shows through. Animated in animate() (twinkle + motes).
+    // -- Void-nebula overlay — same river ribbon, additive star/current film
+    // that scrolls downstream with the water. The original visual RNG draws
+    // stay in place so PvP arena generation remains bit-identical.
     {
-      const nc  = document.createElement("canvas");
-      nc.width  = nc.height = CS;
-      const nx  = nc.getContext("2d");
-      // Faint nebula blooms in the river's blood-red tones.
       for (let i = 0; i < 7; i++) {
-        const sp = sampledPts[Math.floor(rng() * sampledPts.length)];
-        const bu = toU(sp.x), bv = toV(sp.z), r = lw * (0.5 + rng() * 0.9);
-        const g = nx.createRadialGradient(bu, bv, 0, bu, bv, r);
-        const shade = rng() < 0.5 ? "92,8,12" : "53,4,6";
-        g.addColorStop(0, `rgba(${shade},0.28)`);
-        g.addColorStop(1, `rgba(${shade},0)`);
-        nx.fillStyle = g; nx.fillRect(bu - r, bv - r, r * 2, r * 2);
+        rng();
+        rng();
+        rng();
       }
-      // Stars — pale red, matching the river's foam/glint palette.
       for (let i = 0; i < 220; i++) {
-        const sp = sampledPts[Math.floor(rng() * sampledPts.length)];
-        const u  = toU(sp.x) + (rng() * 2 - 1) * lw * 0.42;
-        const v  = toV(sp.z) + (rng() * 2 - 1) * lw * 0.42;
-        const s  = rng();
-        nx.globalAlpha = 0.5 + rng() * 0.5;
-        nx.fillStyle = s < 0.25 ? "rgba(122,12,18,0.7)" : "rgba(92,8,12,0.55)";
-        nx.beginPath(); nx.arc(u, v, s < 0.1 ? 1.7 : 0.9, 0, Math.PI * 2); nx.fill();
+        rng();
+        rng();
+        rng();
+        rng();
+        rng();
       }
-      nx.globalAlpha = 1;
-      // Keep only what falls inside the river band (mask by the stroked path).
-      nx.globalCompositeOperation = "destination-in";
-      nx.strokeStyle = "#fff";
-      nx.lineWidth = lw; nx.lineCap = "round"; nx.lineJoin = "round";
-      nx.beginPath();
-      nx.moveTo(pts[0].u, pts[0].v);
-      for (let i = 0; i < pts.length - 1; i++) {
-        const { cp1u, cp1v, cp2u, cp2v } = crBez(i);
-        nx.bezierCurveTo(cp1u, cp1v, cp2u, cp2v, pts[i + 1].u, pts[i + 1].v);
-      }
-      nx.stroke();
 
       const nplane = new THREE.Mesh(
-        new THREE.PlaneGeometry(MAP_WORLD, MAP_WORLD),
+        ribbonGeo.clone(),
         new THREE.MeshBasicMaterial({
-          map: new THREE.CanvasTexture(nc), transparent: true, depthWrite: false,
+          map: flowMaps.nebula, transparent: true, depthWrite: false,
           blending: THREE.AdditiveBlending, opacity: 0.28,
         }),
       );
-      nplane.rotation.x = -Math.PI / 2;
       nplane.position.y = 0.061; // above the water plane (0.05), below the fish (0.09)
       nplane.userData.arenaKeep = true;
       mapGroup.add(nplane);
@@ -3225,7 +3220,9 @@ export function createArenaGame(options) {
       const lats   = new Float32Array(MOTES);
       for (let i = 0; i < MOTES; i++) {
         dists[i]  = rng() * riverLen;
-        speeds[i] = (1 + rng() * 1.6) * (rng() < 0.5 ? 1 : -1); // drift either way
+        const moteSpeed = 1 + rng() * 1.6;
+        rng(); // kept so later bank/reed RNG stays aligned with the match server
+        speeds[i] = moteSpeed; // ride the current downstream with the surface flow
         lats[i]   = (rng() * 2 - 1) * hw * 0.7;                 // lane within the banks
         const p = posAt(dists[i]);
         pos[i * 3]     = p.x - p.dirz * lats[i];
@@ -5371,24 +5368,33 @@ export function createArenaGame(options) {
       F.g.rotation.y = Math.atan2(-p.dirz * sgn, p.dirx * sgn) + Math.sin(t * 7 + F.wigglePhase) * 0.18;
     }
 
-    // River void-nebula — twinkle the surface overlay, drift the star motes.
-    if (riverNebulaMat) riverNebulaMat.opacity = 0.16 + 0.08 * Math.sin(t * 1.4);
-    if (riverFlowMaps) {
-      riverFlowMaps.normal.offset.x = t * 0.018;
-      riverFlowMaps.normal.offset.y = t * 0.011;
-      riverFlowMaps.roughness.offset.x = t * 0.018;
-      riverFlowMaps.roughness.offset.y = t * 0.011;
-    }
-    if (riverMotes) {
-      const arr = riverMotes.geo.attributes.position;
-      for (let i = 0; i < riverMotes.dists.length; i++) {
-        riverMotes.dists[i] += riverMotes.speeds[i] * dt;
-        const p = riverMotes.posAt(riverMotes.dists[i]);
-        arr.setX(i, p.x - p.dirz * riverMotes.lats[i]);
-        arr.setZ(i, p.z + p.dirx * riverMotes.lats[i]);
+    // River current — albedo, emissive glints, normals, nebula and motes all
+    // travel downstream together. Frozen cleanly when animations are disabled.
+    if (settings.animations) {
+      riverFlowTime += dt;
+      const flow = riverFlowTime;
+      if (riverNebulaMat) {
+        riverNebulaMat.opacity = 0.16 + 0.08 * Math.sin(flow * 1.4);
+        if (riverNebulaMat.map) riverNebulaMat.map.offset.x = flow * 0.46;
       }
-      arr.needsUpdate = true;
-      riverMotes.mat.opacity = 0.6 + 0.3 * Math.sin(t * 2.2);
+      if (riverFlowMaps) {
+        riverFlowMaps.albedo.offset.x = flow * 0.38;
+        riverFlowMaps.emissive.offset.x = flow * 0.57;
+        riverFlowMaps.normal.offset.x = flow * 0.33;
+        riverFlowMaps.roughness.offset.x = flow * 0.33;
+        riverFlowMaps.nebula.offset.x = flow * 0.46;
+      }
+      if (riverMotes) {
+        const arr = riverMotes.geo.attributes.position;
+        for (let i = 0; i < riverMotes.dists.length; i++) {
+          riverMotes.dists[i] += riverMotes.speeds[i] * dt;
+          const p = riverMotes.posAt(riverMotes.dists[i]);
+          arr.setX(i, p.x - p.dirz * riverMotes.lats[i]);
+          arr.setZ(i, p.z + p.dirx * riverMotes.lats[i]);
+        }
+        arr.needsUpdate = true;
+        riverMotes.mat.opacity = 0.6 + 0.3 * Math.sin(flow * 2.2);
+      }
     }
 
     // Throttled 2D HUD/minimap refresh (~20 Hz) — see UI_REFRESH_MS. The 3D
