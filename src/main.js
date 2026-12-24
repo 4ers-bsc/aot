@@ -2474,12 +2474,15 @@ function connectAuthoritativeRoom() {
       return data?.session?.access_token || "";
     },
     onSnapshot: (snap) => game.applyAuthoritativeSnapshot(snap, state.user?.id),
+    onIntentSent: (intent) => game.recordSentIntent(intent),
     onEvent: (ev) => game.applyAuthoritativeEvent(ev),
     onMatchResult: (msg) => {
       const won = msg?.winnerId === state.user?.id;
       reportResult(won ? "win" : "loss", { standings: game.standings() }).catch((e) => console.error(e));
     },
   });
+  const client = roomClient;
+  game.setNetRttProvider(() => client?.getRtt?.() ?? null);
   roomIntentTimer = setInterval(() => {
     try { roomClient?.setIntent(game.collectLocalIntent()); } catch (_) {}
   }, 50);

@@ -12,6 +12,9 @@ import {
   spawnForSeat, makeRng,
 } from "./arena.js";
 
+// Seconds a started sniper charge survives after the attack flag drops.
+export const SNIPER_RELEASE_GRACE = 0.6;
+
 function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
 
 function emptyInput() {
@@ -45,6 +48,9 @@ export class MatchSimulation {
       facing: 0, slot: 2, weapon: "sword",
       cd: { sword: 0, pistol: 0, sniper: 0, frag: 0 },
       chargeTimer: 0,
+      // Sniper: a shot requested by a short attack pulse keeps charging for a
+      // brief grace window after the attack flag drops (see _combat).
+      chargeGrace: 0,
       dashCd: 0, dashLeft: 0, dashX: 0, dashZ: 0,
       connected: true, disconnectedAt: null, everConnected: true,
       input: emptyInput(),
@@ -127,6 +133,13 @@ export class MatchSimulation {
         weapon: p.weapon, slot: p.slot,
         dead: p.dead, connected: p.connected,
         dashCd: +p.dashCd.toFixed(3),
+        // Last input sequence applied for this player, so the owning client can
+        // reconcile its predicted movement. Older clients ignore these.
+        seq: p.lastSeq || 0,
+        // Movement state at this tick, for client-side replay.
+        dl: +(p.dashLeft || 0).toFixed(3),
+        dx: +(p.dashX || 0).toFixed(3),
+        dz: +(p.dashZ || 0).toFixed(3),
         cds: {
           sword: +p.cd.sword.toFixed(3),
           pistol: +p.cd.pistol.toFixed(3),
@@ -252,30 +265,75 @@ export class MatchSimulation {
     return best;
   }
 
+  // Sword auto-attack: with the sword equipped, swing at the nearest valid
+  // opponent in range (alive, within sword range, clear line of sight) without
+  // any attack input. At most once per sword cooldown. Does not move or stop
+  // the fighter; skipped while dashing so a dash is never interrupted.
+  _autoMelee(p) {
+    if (p.dead || p.weapon !== "sword") return;
+    if (p.cd.sword > 0 || p.dashLeft > 0) return;
+    const w = WEAPONS.sword;
+    let target = null, bestD = Infinity;
+    for (const o of this.players.values()) {
+      if (o.id === p.id || o.dead) continue;
+      const d = Math.hypot(o.x - p.x, o.z - p.z);
+      if (d > w.range || d >= bestD) continue;
+      if (losBlocked(this.arena, p.x, p.z, o.x, o.z)) continue;
+      bestD = d; target = o;
+    }
+    if (!target) return;
+    p.cd.sword = w.cd;
+    p.facing = Math.atan2(target.x - p.x, target.z - p.z);
+    let dmg = this._rollDamage(w);
+    if (inRiver(this.arena, p.x, p.z)) dmg = Math.max(1, Math.round(dmg * RIVER_ATK));
+    this.events.push({ type: "swing", id: p.id, targetId: target.id, weapon: "sword" });
+    this._applyDamage(target, dmg, p.id, w.id);
+  }
+
   _combat(p, dt) {
-    if (p.dead || !p.input.attack) {
+    const w = weaponForSlot(p.slot);
+    if (w.id === "sword") {
+      // Melee is automatic; the attack flag is ignored for the sword.
       p.chargeTimer = 0;
+      p.chargeGrace = 0;
+      this._autoMelee(p);
       return;
     }
-    const w = weaponForSlot(p.slot);
+    const ct = w.chargeTime || 0;
+    if (p.dead || !p.input.attack) {
+      // Sniper grace: clients send the attack flag for only ~200 ms after
+      // their own 0.45 s charge, which reset the server charge before it
+      // completed and made the sniper deal no damage. A sniper charge that
+      // has started survives a short release; it still needs a valid target
+      // and still fires at most once per sniper cooldown.
+      if (!p.dead && ct > 0 && p.chargeTimer > 0 && (p.chargeGrace || 0) > 0) {
+        p.chargeGrace -= dt;
+      } else {
+        p.chargeTimer = 0;
+        p.chargeGrace = 0;
+        return;
+      }
+    } else if (ct > 0) {
+      p.chargeGrace = SNIPER_RELEASE_GRACE;
+    }
     if (w.isGrenade) {
       this._throwGrenade(p, w);
       return;
     }
     if (p.cd[w.id] > 0) return;
     const target = this._pickTarget(p, w.range);
-    if (!target) { p.chargeTimer = 0; return; }
+    if (!target) { p.chargeTimer = 0; p.chargeGrace = 0; return; }
 
-    const ct = w.chargeTime || 0;
     if (ct > 0) {
       p.chargeTimer += dt;
       if (p.chargeTimer < ct) return;
       p.chargeTimer = 0;
+      p.chargeGrace = 0;
     }
-
     p.cd[w.id] = w.cd;
     p.facing = Math.atan2(target.x - p.x, target.z - p.z);
 
+    if (ct > 0) this.events.push({ type: "shot", id: p.id, targetId: target.id, weapon: w.id });
     if (losBlocked(this.arena, p.x, p.z, target.x, target.z)) return;
 
     let dmg = this._rollDamage(w);
@@ -438,6 +496,7 @@ export class MatchSimulation {
         ...p,
         cd: { sword: 0, pistol: 0, sniper: 0, frag: 0, ...(p.cd || {}) },
         input: { ...emptyInput(), ...(p.input || {}) },
+        chargeGrace: p.chargeGrace || 0,
         everConnected: p.everConnected !== false,
       });
     }

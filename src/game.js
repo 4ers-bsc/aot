@@ -13,6 +13,8 @@ import { APPEARANCE_PRESETS } from "./appearance.js";
 import { WALL_THEME } from "./wallThemes.js";
 import { getSnowPack, warmSnowPacks } from "./snowStyles.js";
 import { initSfx, setSfxEnabled, playSfx, setWaterLoop } from "./sound.js";
+import { generateArena } from "../shared/sim/arena.js";
+import { createInputLog, predictFromSnapshot } from "./net/prediction.js";
 
 const TILE = 2;
 const MAP_TILES = 50;
@@ -2640,7 +2642,9 @@ export function createArenaGame(options) {
     plane.userData.arenaKeep = true;
     mapGroup.add(plane);
   }
+  let currentMapSeed = "demo";
   function generateMap(seedStr) {
+    currentMapSeed = seedStr || "demo";
     clearMap();
     const rng = makeRng(seedStr || "demo");
     buildRiver(rng);
@@ -2700,6 +2704,50 @@ export function createArenaGame(options) {
   let dashHeld = false;
   let authDashPulse = 0;
   let authAttackPulse = 0;
+  // Sniper: keep the attack flag raised after the local charge finishes until
+  // the server confirms the shot (sniper cooldown starts, or a shot/hit), with
+  // a 1 s safety timeout. Older servers needed ~0.45 s of held attack.
+  let sniperHoldUntil = 0;
+  // Movement prediction / reconciliation (authoritative PvP).
+  const inputLog = createInputLog();
+  let netArena = null;
+  let netArenaSeed = null;
+  let getNetRtt = () => null;
+  let reconcileBase = null; // { row, snapT, at } latest authoritative local state
+  let lastServerSeqSeen = null;
+
+  // Ease the rendered local fighter toward the position predicted from the
+  // latest authoritative snapshot plus the inputs sent since. Runs every frame
+  // so replay differences are corrected smoothly instead of in 20 Hz steps.
+  function reconcileLocalPlayer(dt) {
+    if (!authoritative || !reconcileBase || player.dead) return;
+    const rtt = getNetRtt();
+    const now = performance.now();
+    const pred = predictFromSnapshot({
+      arena: predictionArena(), row: reconcileBase.row, snapT: reconcileBase.snapT, log: inputLog,
+      snapshotAt: reconcileBase.at, nowMs: now,
+      rttMs: rtt == null ? 100 : rtt,
+    });
+    const dx = pred.x - player.group.position.x;
+    const dz = pred.z - player.group.position.z;
+    const err = Math.hypot(dx, dz);
+    if (err > 3) {
+      player.group.position.x = pred.x;
+      player.group.position.z = pred.z;
+    } else if (err > 0.04) {
+      const k = dt > 0 ? 1 - Math.pow(0.0005, dt) : 0.3;
+      player.group.position.x += dx * k;
+      player.group.position.z += dz * k;
+    }
+  }
+
+  function predictionArena() {
+    if (!netArena || netArenaSeed !== currentMapSeed) {
+      netArena = generateArena(currentMapSeed);
+      netArenaSeed = currentMapSeed;
+    }
+    return netArena;
+  }
   let authAimX = 0;
   let authAimZ = 0;
   let lastMoveX = 0;
@@ -3215,6 +3263,7 @@ export function createArenaGame(options) {
       authAimZ = def.group.position.z;
       authAttackPulse = 4;
       if (authoritative) {
+        if (w.id === "sniper") sniperHoldUntil = performance.now() + 1000;
         if (w.ranged) fireBullet(player, def, 0, false, w);
         return true;
       }
@@ -3295,6 +3344,35 @@ export function createArenaGame(options) {
     }
     return best;
   }
+  function localAutoMelee(p) {
+    if (p.dead || p.weapon?.id !== "sword") return;
+    if (weaponCdLeft("sword") > 0 || globalFireCd > 0) return;
+    const w = WEAPONS.sword;
+    let best = null, bestD = Infinity;
+    for (const f of foeList()) {
+      if (!f || f.dead || !f.connected) continue;
+      const d = Math.hypot(f.group.position.x - p.group.position.x, f.group.position.z - p.group.position.z);
+      if (d > w.range || d >= bestD) continue;
+      if (losBlocked(p.group.position.x, p.group.position.z, f.group.position.x, f.group.position.z)) continue;
+      bestD = d; best = f;
+    }
+    if (!best) return;
+    const dmg = Math.max(1, Math.round(w.atk + (Math.random() * 2 - 1) * w.atkVar));
+    if (recentDps() + dmg > 50) return;
+    markAttack(w, dmg);
+    p.atkAnim = 0.32;
+    playSfx("melee");
+    p.facing = Math.atan2(best.group.position.x - p.group.position.x, best.group.position.z - p.group.position.z);
+    let dealt = dmg;
+    if (inRiver(p.group.position.x, p.group.position.z)) dealt = Math.max(1, Math.round(dealt * RIVER_ATK));
+    if (foeMode === "net") {
+      applyDamage(best, dealt, true);
+      options.onAttack?.({ fromId: localUserId, targetId: best.userId, weapon: "sword", dmg: dealt, ranged: false });
+    } else {
+      applyDamage(best, dealt);
+    }
+  }
+
   function updatePlayer(dt) {
     const p = player;
     if (p.dead) { handleDead(p, dt); return; }
@@ -3309,6 +3387,10 @@ export function createArenaGame(options) {
     p.moving = false;
     if (!controllable) return;
     if (dashLeft > 0) return;
+    // Local modes (demo, and PvP over Realtime when no match server is set):
+    // the sword swings by itself at the nearest valid opponent in range, the
+    // same rule the authoritative server applies. Never stops movement.
+    if (!authoritative) localAutoMelee(p);
     // A click on a rival is one attack. Sniper charge finishes that single
     // click; it does not keep firing while a target stays selected.
     if (pendingSniper) {
@@ -3335,7 +3417,8 @@ export function createArenaGame(options) {
       p.chargeTimer = 0;
       // Plant until the attack animation ends so a click-attack does not
       // resume walking on the next frame.
-      if (p.atkAnim > 0) return;
+      // Local auto melee must not freeze movement while swinging.
+      if (p.atkAnim > 0 && !authoritative && p.weapon?.id !== "sword") return;
       const anyWasd = wasd.w || wasd.a || wasd.s || wasd.d;
       if (anyWasd) {
         // Derive screen-right and screen-up projected on ground from camera matrix
@@ -4159,6 +4242,7 @@ export function createArenaGame(options) {
     updateGrenades(dt);
     updateExplosions(dt);
     updateDash(dt);
+    reconcileLocalPlayer(dt);
     updateHitBursts(dt);
     // Splash loop while the local player wades through the river.
     setWaterLoop(
@@ -4659,7 +4743,10 @@ export function createArenaGame(options) {
       if (player.target) {
         aimX = player.target.x; aimZ = player.target.z;
       }
-      const attack = authAttackPulse > 0;
+      const sniperHeld = sniperHoldUntil > 0 && performance.now() < sniperHoldUntil
+        && player.weapon?.id === "sniper" && !player.dead;
+      if (sniperHoldUntil > 0 && !sniperHeld) sniperHoldUntil = 0;
+      const attack = authAttackPulse > 0 || sniperHeld;
       if (authAttackPulse > 0) authAttackPulse -= 1;
       const dash = authDashPulse > 0 || dashLeft > 0 || dashHeld;
       if (authDashPulse > 0) authDashPulse -= 1;
@@ -4669,6 +4756,12 @@ export function createArenaGame(options) {
         attack, dash,
       };
     },
+    // Called by the room client each time an input is actually sent.
+    recordSentIntent(intent) {
+      if (!authoritative || !intent) return;
+      inputLog.record(intent, performance.now());
+    },
+    setNetRttProvider(fn) { getNetRtt = typeof fn === "function" ? fn : () => null; },
     applyAuthoritativeSnapshot(snap, localId) {
       if (!snap || !authoritative) return;
       const list = snap.players || [];
@@ -4677,11 +4770,31 @@ export function createArenaGame(options) {
           player.hp = Math.max(0, row.hp);
           if (player.hp <= 0 && !player.dead) killFighter(player);
           if (row.cds) {
+            const prevSniperCd = weaponCds.sniper;
+            const prevSwordCd = weaponCds.sword;
             weaponCds.sword = Math.max(0, Number(row.cds.sword) || 0);
             weaponCds.pistol = Math.max(0, Number(row.cds.pistol) || 0);
             weaponCds.sniper = Math.max(0, Number(row.cds.sniper) || 0);
             fragCd = Math.max(0, Number(row.cds.frag) || 0);
             player.cdTimer = weaponCdLeft(player.weapon?.id);
+            // Server confirmed the sniper shot: its cooldown started.
+            if (sniperHoldUntil > 0 && prevSniperCd <= 0 && weaponCds.sniper > 0) sniperHoldUntil = 0;
+            // Auto melee: the server swung the sword. Show the swing without
+            // stopping movement.
+            if (prevSwordCd <= 0 && weaponCds.sword > 0 && player.weapon?.id === "sword" && !player.dead) {
+              player.atkAnim = Math.max(player.atkAnim, 0.32);
+              playSfx("melee");
+            }
+          }
+          const serverSeq = Number(row.seq);
+          if (Number.isFinite(serverSeq) && inputLog.size > 0) {
+            // Server echoes the last processed input: reconcile to the
+            // authoritative state and replay movement up to now.
+            if (lastServerSeqSeen != null && serverSeq < lastServerSeqSeen) inputLog.clear();
+            lastServerSeqSeen = serverSeq;
+            reconcileBase = { row: { ...row }, snapT: snap.t, at: performance.now() };
+            reconcileLocalPlayer(0);
+            continue;
           }
           if (typeof row.dashCd === "number") dashCd = Math.max(0, row.dashCd);
           const dx = row.x - player.group.position.x;

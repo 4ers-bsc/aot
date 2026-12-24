@@ -141,6 +141,12 @@ export class MatchRoom {
     }
 
     this.sessions.set(userId, { ws: server, lastInputAt: 0 });
+    // Input sequence numbers restart at 1 for every new client connection
+    // (page reload, or a reconnect after the retry budget ran out). Without
+    // this reset the stale-sequence check would drop every input from the new
+    // connection until its counter passed the old one.
+    const seated = this.sim.players.get(userId);
+    if (seated) seated.lastSeq = 0;
     this._send(server, { type: "welcome", userId, snapshot: this.sim.snapshot() });
     this._ensureLoop();
     await this._persist();
