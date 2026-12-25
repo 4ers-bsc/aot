@@ -60,14 +60,15 @@ const aiSpeedFor = (w) => (w.ranged ? 4.6 : 5.6);
 function randomAiLevel() { return 1 + Math.floor(Math.random() * 15); }
 
 // -- Device quality tier ------------------------------------------------------
-// Phones and low-power tablets can't sustain the full desktop scene — 2K PCF
-// soft shadows, a retina pixel ratio, MSAA and the animated arena dressing — at
+// Phones and low-power tablets can't sustain the full desktop scene — large
+// shadow maps, a retina pixel ratio, MSAA and the animated arena dressing — at
 // a smooth frame rate, and a dropped frame budget during a *paid* match is a
 // real complaint vector. Detect a constrained device once at load and dial the
-// GPU-heavy knobs back: smaller shadow map, cheaper shadow filter, a lower
-// pixel-ratio cap and MSAA off by default. Everything gameplay-facing (map,
-// speeds, ranges, damage, hitboxes) is untouched — this only changes how hard
-// we push the GPU, and the player can still flip MSAA back on in Settings.
+// GPU-heavy knobs back: smaller shadow map and MSAA off by default. Desktop
+// uses a 1.5 pixel-ratio cap, PCF shadows, and a 1536 shadow map so ProMotion
+// Macs stay cooler without changing the arena look. Everything gameplay-facing
+// (map, speeds, ranges, damage, hitboxes) is untouched — this only changes how
+// hard we push the GPU, and the player can still flip MSAA back on in Settings.
 function detectLowQuality() {
   try {
     if (typeof window === "undefined") return false;
@@ -82,8 +83,11 @@ function detectLowQuality() {
   }
 }
 const LOW_QUALITY = detectLowQuality();
-const MAX_PIXEL_RATIO = LOW_QUALITY ? 1.5 : 2; // cap devicePixelRatio on mobile
-const SHADOW_MAP_SIZE = LOW_QUALITY ? 1024 : 2048;
+// 1.5 keeps Retina crisp while cutting fragment count ~44% versus a 2.0 cap.
+const MAX_PIXEL_RATIO = 1.5;
+const SHADOW_MAP_SIZE = LOW_QUALITY ? 1024 : 1536;
+const MATCH_RENDER_MS = 1000 / 60;
+const LOBBY_RENDER_MS = 1000 / 30;
 
 // Touch-primary devices get tap/drag/pinch controls + wording; everything else
 // keeps mouse wording (click/drag/scroll). A coarse primary pointer covers
@@ -141,7 +145,7 @@ export function createArenaGame(options) {
   // the missing-THREE case above instead of crashing the whole app at boot.
   let renderer;
   try {
-    renderer = new THREE.WebGLRenderer({ antialias: !LOW_QUALITY });
+    renderer = new THREE.WebGLRenderer({ antialias: !LOW_QUALITY, powerPreference: "default" });
   } catch (err) {
     console.error("WebGL unavailable:", err);
     const note = document.createElement("div");
@@ -152,9 +156,9 @@ export function createArenaGame(options) {
   }
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO));
   renderer.shadowMap.enabled = true;
-  // Soft (PCF) shadows are pricey; on constrained devices fall back to the
-  // cheaper hard-edged PCF filter so the shadow pass stays affordable.
-  renderer.shadowMap.type = LOW_QUALITY ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+  // PCF is cheaper than multi-tap PCFSoft and still reads as a contact shadow
+  // on fighters, walls, towers, trees, and key props.
+  renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.setClearColor(theme.bg, 1);
   renderer.domElement.classList.add("arena-canvas");
   mount.appendChild(renderer.domElement);
@@ -225,13 +229,14 @@ export function createArenaGame(options) {
   const camCenter = new THREE.Vector3(0, 0, 0);
   let following = true;
 
-  // Night-lit yard: dim global fill so the fence beacons and wall floods read,
-  // while fighters and shots stay readable in combat.
-  const ambient = new THREE.AmbientLight(0x9aabbe, 0.21);
-  const hemi = new THREE.HemisphereLight(0x7f93ab, 0x1a100c, 0.16);
+  // Night-lit yard: keep global fill at or below main's cold winter levels so
+  // the outer snowfield and Colosseum sit in deep shadow. Combat readability
+  // comes from inward floods and watchtower spots, not from lifting the sky.
+  const ambient = new THREE.AmbientLight(0x9aabbe, 0.16);
+  const hemi = new THREE.HemisphereLight(0x7f93ab, 0x1a100c, 0.12);
   scene.add(ambient);
   scene.add(hemi);
-  const sun = new THREE.DirectionalLight(0xd7e0ec, 0.29);
+  const sun = new THREE.DirectionalLight(0xd7e0ec, 0.22);
   sun.castShadow = true;
   sun.shadow.mapSize.set(SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
   sun.shadow.camera.near = 1;
@@ -711,11 +716,18 @@ export function createArenaGame(options) {
         B.sprite.material.opacity = 0.62 + 0.3 * (0.5 + 0.5 * Math.sin(t * 3.1 + B.phase));
       }
     });
+    // Mid-wall crimson rim: additive sprites instead of live PointLights.
+    // Fence beacons already carry the red pulse; these keep the wall-centre
+    // glow without evaluating another four lights on every Standard fragment.
     [[-MAP_HALF, 0], [MAP_HALF, 0], [0, -MAP_HALF], [0, MAP_HALF]].forEach(([x, z]) => {
-      const rim = new THREE.PointLight(0xff2a22, LOW_QUALITY ? 0.35 : 0.55, 18, 2);
-      rim.position.set(x, FENCE_H + 0.4, z);
-      rampart.add(rim);
-      fenceLightObjs.push(rim);
+      const rimGlow = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: redGlowTex, transparent: true, blending: THREE.AdditiveBlending,
+        depthWrite: false, opacity: LOW_QUALITY ? 0.55 : 0.78,
+      }));
+      rimGlow.position.set(x, FENCE_H + 0.4, z);
+      rimGlow.scale.set(7.2, 7.2, 1);
+      rampart.add(rimGlow);
+      fenceLightObjs.push(rimGlow);
     });
 
     const housingMat = new THREE.MeshStandardMaterial({ color: 0x1c1a18, roughness: 0.72, metalness: 0.38 });
@@ -753,6 +765,8 @@ export function createArenaGame(options) {
       depthWrite: false, opacity: 0.4, side: THREE.DoubleSide,
       polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
     });
+    const towerPoolMat = poolMat.clone();
+    towerPoolMat.opacity = 0.56;
     // Shared wash/pool geos: sconces reuse these instead of allocating a
     // CircleGeometry per fixture. The wall wash is a plane kept above the
     // snow so it never slices the floor into a hard diagonal seam.
@@ -805,12 +819,20 @@ export function createArenaGame(options) {
       placeSconce(-MAP_HALF, t, 1, 0);
       placeSconce(MAP_HALF, t, -1, 0);
     }
-    [[0, -MAP_HALF + 2.4], [0, MAP_HALF - 2.4], [-MAP_HALF + 2.4, 0], [MAP_HALF - 2.4, 0]].forEach(([x, z]) => {
-      const flood = new THREE.PointLight(0xffb15a, LOW_QUALITY ? 0.92 : 1.32, 46, 1.26);
-      flood.position.set(x, 2.2, z);
+    // Four mid-wall floods stay live PointLights, pulled inward so their
+    // warm pool lands on the battle floor instead of the outer snowfield.
+    [[0, -MAP_HALF + 14], [0, MAP_HALF - 14], [-MAP_HALF + 14, 0], [MAP_HALF - 14, 0]].forEach(([x, z]) => {
+      const flood = new THREE.PointLight(0xffb15a, LOW_QUALITY ? 1.15 : 1.78, 34, 1.72);
+      flood.position.set(x, 3.1, z);
       rampart.add(flood);
       wallLightObjs.push(flood);
     });
+    // Yard fill: one inward warm lamp so the pit stays readable after the
+    // sky is dimmed, without lighting the Colosseum ring.
+    const yardFill = new THREE.PointLight(0xffc48a, LOW_QUALITY ? 0.72 : 1.05, 42, 1.5);
+    yardFill.position.set(0, 16, 0);
+    rampart.add(yardFill);
+    wallLightObjs.push(yardFill);
 
     // -- Four corner guard towers: concrete footings, braced steel legs, a
     //    railed catwalk, a weathered booth with slit windows, a ladder, and a
@@ -1012,17 +1034,17 @@ export function createArenaGame(options) {
       rampart.add(lampGlow);
       wallLightObjs.push(lampGlow);
 
-      const pool = new THREE.Mesh(poolGeo, poolMat);
+      const pool = new THREE.Mesh(poolGeo, towerPoolMat);
       pool.rotation.x = -Math.PI / 2;
-      pool.scale.set(1.15, 1.15, 1);
-      pool.position.set(x + inwardX * 7.2, 0.038, z + inwardZ * 7.2);
+      pool.scale.set(1.22, 1.22, 1);
+      pool.position.set(x + inwardX * 8.4, 0.038, z + inwardZ * 8.4);
       rampart.add(pool);
       wallLightObjs.push(pool);
 
-      const spot = new THREE.SpotLight(0xffc078, LOW_QUALITY ? 0.85 : 1.22, 46, Math.PI / 5.4, 0.64, 1.1);
+      const spot = new THREE.SpotLight(0xffc078, LOW_QUALITY ? 1.22 : 1.82, 42, Math.PI / 6.4, 0.42, 1.35);
       spot.position.set(lampX, lampY, lampZ);
       spot.castShadow = false;
-      spot.target.position.set(x + inwardX * 14, 0.3, z + inwardZ * 14);
+      spot.target.position.set(x + inwardX * 18, 0.2, z + inwardZ * 18);
       rampart.add(spot);
       rampart.add(spot.target);
       wallLightObjs.push(spot);
@@ -1181,10 +1203,16 @@ export function createArenaGame(options) {
       rampart.add(pool);
       wallLightObjs.push(pool);
 
-      const light = new THREE.PointLight(0xffb15a, LOW_QUALITY ? 0.92 : 1.32, 42, 1.26);
-      light.position.copy(lampPos).addScaledVector(inward, 0.7);
-      rampart.add(light);
-      wallLightObjs.push(light);
+      // Banner wash + pool already paint the cloth and snow; skip the extra
+      // PointLight that used to sit in front of each hanging banner.
+      const bannerGlow = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: goldGlowTex, transparent: true, blending: THREE.AdditiveBlending,
+        depthWrite: false, opacity: 0.62,
+      }));
+      bannerGlow.position.copy(lampPos).addScaledVector(inward, 0.7);
+      bannerGlow.scale.set(4.2, 3.2, 1);
+      rampart.add(bannerGlow);
+      wallLightObjs.push(bannerGlow);
     };
 
     // Content painters (drawn on top of the cloth ground) --------------------
@@ -2625,7 +2653,7 @@ export function createArenaGame(options) {
       new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85 }),
       decoBits.length
     );
-    mesh.castShadow = true; // one instanced shadow draw covers the whole layer
+    mesh.castShadow = false; // tiny grass/tuft/bloom scatter; shadows stay on fighters, walls, towers, trees, key props
     mesh.receiveShadow = true;
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
     const p = new THREE.Vector3(), s = new THREE.Vector3();
@@ -5199,10 +5227,14 @@ export function createArenaGame(options) {
   let destroyed = false;
   let fpsAcc = 0, fpsFrames = 0;
   let fpsLastTime = performance.now();
-  // The 3D scene renders every frame, but the 2D HUD/minimap only need to
-  // refresh a few times a second — a player can't read text or a radar blip
-  // updating faster than ~20 Hz. Throttling these DOM/canvas writes off the
-  // 60 fps render loop cuts layout + canvas work without any visible change.
+  // Simulation, interpolation, and input stay on every rAF. GPU work is
+  // capped separately: 60 fps in a live match, 30 fps on the home/lobby
+  // preview, and no renderer.render while the tab is hidden.
+  let lastRenderAt = 0;
+  // The 3D scene renders on the capped cadence below, but the 2D HUD/minimap
+  // only need to refresh a few times a second — a player can't read text or a
+  // radar blip updating faster than ~20 Hz. Throttling these DOM/canvas writes
+  // cuts layout + canvas work without any visible change.
   const UI_REFRESH_MS = 50; // ~20 Hz
   let uiAcc = UI_REFRESH_MS; // update on the very first frame
   const clock = new THREE.Clock();
@@ -5320,16 +5352,19 @@ export function createArenaGame(options) {
     opponents.forEach((o) => updateBar(o));
     setCursor(controllable && !player.dead && (hoverFoe || player.atkAnim > 0 || !!pendingSniper));
 
-    if (settings.fps) {
+    const nowMs = performance.now();
+    const minRenderMs = viewIsGame ? MATCH_RENDER_MS : LOBBY_RENDER_MS;
+    const shouldRender = !document.hidden && (nowMs - lastRenderAt) >= (minRenderMs - 1.25);
+
+    if (settings.fps && shouldRender) {
       fpsFrames++;
-      const now = performance.now();
-      const elapsed = now - fpsLastTime;
+      const elapsed = nowMs - fpsLastTime;
       if (elapsed >= 500) {
         const fps = Math.round(fpsFrames / (elapsed / 1000));
         fpsEl.textContent = "FPS " + fps;
         fpsEl.style.color = fps >= 50 ? "#6fcf6f" : fps >= 30 ? "#f0c040" : "#e04040";
         fpsFrames = 0;
-        fpsLastTime = now;
+        fpsLastTime = nowMs;
       }
     }
     // Frag range ring — follow player, pulse opacity
@@ -5391,9 +5426,9 @@ export function createArenaGame(options) {
       riverMotes.mat.opacity = 0.6 + 0.3 * Math.sin(t * 2.2);
     }
 
-    // Throttled 2D HUD/minimap refresh (~20 Hz) — see UI_REFRESH_MS. The 3D
-    // scene below still renders every frame; only the DOM text + radar canvas,
-    // which a player can't perceive faster than this, are rate-limited.
+    // Throttled 2D HUD/minimap refresh (~20 Hz) — see UI_REFRESH_MS. Only the
+    // DOM text + radar canvas, which a player can't perceive faster than this,
+    // are rate-limited. Simulation above still runs every rAF.
     uiAcc += dt * 1000;
     if (uiAcc >= UI_REFRESH_MS) {
       uiAcc = 0;
@@ -5402,7 +5437,10 @@ export function createArenaGame(options) {
       coords.textContent = `x ${player.group.position.x.toFixed(1)} · z ${player.group.position.z.toFixed(1)} · ${foeMode === "net" ? `rivals ${aliveRivals}` : `kills ${kills}`}`;
       drawMinimap();
     }
-    renderer.render(scene, camera);
+    if (shouldRender) {
+      lastRenderAt = nowMs;
+      renderer.render(scene, camera);
+    }
     requestAnimationFrame(animate);
   }
   requestAnimationFrame(animate);
@@ -5413,9 +5451,9 @@ export function createArenaGame(options) {
   function applyVisualFlags(next) {
     visualFlags = { ...VISUAL_DEFAULTS, ...(next || {}) };
     if (visualFlags.dimming) {
-      ambient.color.setHex(0x9aabbe); ambient.intensity = 0.21;
-      hemi.intensity = 0.16;
-      sun.color.setHex(0xd7e0ec); sun.intensity = 0.29;
+      ambient.color.setHex(0x9aabbe); ambient.intensity = 0.16;
+      hemi.intensity = 0.12;
+      sun.color.setHex(0xd7e0ec); sun.intensity = 0.22;
     } else {
       ambient.color.setHex(0xffffff); ambient.intensity = 0.85;
       hemi.intensity = 0;

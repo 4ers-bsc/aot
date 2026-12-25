@@ -200,13 +200,11 @@ export function buildEmblemEtchMesh(terraceSlots, tierMax) {
   geo.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
 
   const map = makeEmblemTexture();
-  const mat = new THREE.MeshStandardMaterial({
+  const mat = new THREE.MeshLambertMaterial({
     map,
     emissive: 0xffffff,
     emissiveMap: map,
-    emissiveIntensity: 0.26,
-    roughness: 0.74,
-    metalness: 0.2,
+    emissiveIntensity: 0.30,
     fog: false,
     transparent: true,
     alphaTest: 0.4,
