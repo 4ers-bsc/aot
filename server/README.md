@@ -44,6 +44,19 @@ npm test
 npx wrangler dev
 ```
 
+## Stress test
+
+`npm run stress` starts a local mock Supabase, launches `wrangler dev` with
+SQLite Durable Objects, and drives 40 rooms / 140 WebSocket bots (20×1v1 +
+20×FFA) for 40 seconds. Production databases are never contacted.
+
+```sh
+npm install
+npm run stress
+node scripts/stress-test.mjs --rooms-2p 2 --rooms-5p 1 --duration 10
+node scripts/stress-test.mjs --url http://127.0.0.1:8787 --duration 30
+```
+
 ## Review fixes (2026-12-24)
 
 - Rooms only accept sockets for `active` matches (`waiting` lobbies get 409).
