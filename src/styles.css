@@ -267,8 +267,19 @@ textarea:focus {
 .site-nav-brand {
   display: inline-flex;
   align-items: center;
+  gap: 8px;
   line-height: 1;
   text-decoration: none;
+  min-width: 0;
+}
+
+.site-nav-coin {
+  width: 36px;
+  height: 36px;
+  object-fit: contain;
+  display: block;
+  flex-shrink: 0;
+  background: none;
 }
 
 .site-nav-wordmark {
@@ -3474,12 +3485,15 @@ body.home-intro-active {
    $GULAG tokenomics UI
 --------------------------------------------------------------------------- */
 .gulag-balance {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-family: var(--font-head);
   font-size: 0.72rem;
   font-weight: 600;
   letter-spacing: 0.04em;
   color: #b4333b;
-  padding: 0.28rem 0.7rem;
+  padding: 0.28rem 0.7rem 0.28rem 0.4rem;
   border: 1px solid rgba(196, 32, 42, 0.75);
   border-radius: 999px;
   background: rgba(18, 4, 6, 0.82);
@@ -3487,6 +3501,15 @@ body.home-intro-active {
   align-self: center;
   cursor: pointer;
   transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.gulag-coin-icon {
+  width: 18px;
+  height: 18px;
+  object-fit: contain;
+  display: block;
+  flex-shrink: 0;
+  background: none;
 }
 
 .gulag-balance:hover {
@@ -4101,12 +4124,15 @@ body.home-intro-active {
 
 @media (max-width: 480px) {
   .site-nav { padding: 0 14px; gap: 10px; }
+  .site-nav-brand { gap: 6px; }
+  .site-nav-coin { width: 28px; height: 28px; }
   .site-nav-wordmark { font-size: 1.05rem; letter-spacing: 0.12em; }
   .site-nav-logo { height: 42px; }
   /* Signed-in state stacks balance + profile + X + hamburger in the action
      row — compact everything so it still fits a 360px-wide phone. */
   .site-nav-actions { gap: 6px; }
-  .gulag-balance { font-size: 0.6rem; padding: 0.22rem 0.4rem; }
+  .gulag-balance { font-size: 0.6rem; padding: 0.22rem 0.4rem 0.22rem 0.28rem; gap: 4px; }
+  .gulag-coin-icon { width: 14px; height: 14px; }
   .nav-profile-btn,
   .nav-connect-btn { padding: 6px 10px; font-size: 0.6rem; letter-spacing: 0.08em; }
   .nav-profile-btn { gap: 0; font-size: 0; padding: 6px 8px; }
@@ -6651,6 +6677,22 @@ body.in-game .arena-mount {
   padding: 0 8px 0 10px;
   border-bottom: 1px solid rgba(195, 21, 33, 0.28);
   background: linear-gradient(180deg, rgba(28, 8, 10, 0.96), rgba(12, 4, 5, 0.96));
+}
+
+.gulag-chart-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.gulag-chart-coin {
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+  display: block;
+  flex-shrink: 0;
+  background: none;
 }
 
 .gulag-chart-title {
