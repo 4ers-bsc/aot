@@ -184,9 +184,20 @@ export function initGulagChart() {
   const bar = document.createElement("div");
   bar.className = "gulag-chart-bar";
 
+  const brand = document.createElement("span");
+  brand.className = "gulag-chart-brand";
+
+  const coin = document.createElement("img");
+  coin.className = "gulag-chart-coin";
+  coin.src = "/gulag-coin-128.png";
+  coin.alt = "$GULAG";
+  coin.width = 16;
+  coin.height = 16;
+
   const title = document.createElement("span");
   title.className = "gulag-chart-title";
   title.textContent = "$GULAG";
+  brand.append(coin, title);
 
   const openBtn = openLink(pageUrl, "gulag-chart-open", "Open $GULAG on DexScreener");
   openBtn.title = "Open on DexScreener";
@@ -197,7 +208,7 @@ export function initGulagChart() {
     '<path d="M13.5 2.5 7.5 8.5"/>' +
     "</svg>";
 
-  bar.append(title, openBtn);
+  bar.append(brand, openBtn);
 
   const metrics = document.createElement("div");
   metrics.className = "gulag-chart-metrics";

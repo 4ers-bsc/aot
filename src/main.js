@@ -2184,6 +2184,12 @@ function updatePrizePot(numPlayers) {
   potEl.classList.remove("hidden");
 }
 
+function setGulagBalanceLabel(balEl, text) {
+  const amountEl = balEl.querySelector(".gulag-balance-amount");
+  if (amountEl) amountEl.textContent = text;
+  else balEl.textContent = text;
+}
+
 async function refreshGulagBalance() {
   const balEl = document.getElementById("gulagBalance");
   if (!balEl || !state.user) return;
@@ -2196,7 +2202,7 @@ async function refreshGulagBalance() {
   if (GULAG_TOKEN.startsWith("<")) return;
   try {
     const raw = await getGulagBalance(addr);
-    balEl.textContent = formatTokens(raw, GULAG_DECIMALS) + " $GULAG";
+    setGulagBalanceLabel(balEl, formatTokens(raw, GULAG_DECIMALS) + " $GULAG");
     balEl.title = "View your $GULAG holdings";
     balEl.classList.remove("hidden");
   } catch (err) {
@@ -2205,7 +2211,7 @@ async function refreshGulagBalance() {
     // rate-limited / 403 / timed-out RPC used to fail silently here, so a funded
     // wallet looked like it simply never loaded. Show a dash the player can hover
     // for the reason and click to retry via the holdings tab.
-    balEl.textContent = "— $GULAG";
+    setGulagBalanceLabel(balEl, "— $GULAG");
     balEl.title = `Balance unavailable — ${err?.message || "tap to retry"}`;
     balEl.classList.remove("hidden");
   }
