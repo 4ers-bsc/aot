@@ -229,15 +229,14 @@ export function createArenaGame(options) {
   const camCenter = new THREE.Vector3(0, 0, 0);
   let following = true;
 
-  // Night-lit yard: global fill so the fence beacons and wall floods read,
-  // while fighters and shots stay readable in combat. Fill is lifted vs the
-  // original 0.21 / 0.16 / 0.29 so dropping the rim + banner PointLights
-  // does not darken snow, fighters, or the Colosseum.
-  const ambient = new THREE.AmbientLight(0x9aabbe, 0.30);
-  const hemi = new THREE.HemisphereLight(0x7f93ab, 0x1a100c, 0.22);
+  // Night-lit yard: keep global fill at or below main's cold winter levels so
+  // the outer snowfield and Colosseum sit in deep shadow. Combat readability
+  // comes from inward floods and watchtower spots, not from lifting the sky.
+  const ambient = new THREE.AmbientLight(0x9aabbe, 0.16);
+  const hemi = new THREE.HemisphereLight(0x7f93ab, 0x1a100c, 0.12);
   scene.add(ambient);
   scene.add(hemi);
-  const sun = new THREE.DirectionalLight(0xd7e0ec, 0.38);
+  const sun = new THREE.DirectionalLight(0xd7e0ec, 0.22);
   sun.castShadow = true;
   sun.shadow.mapSize.set(SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
   sun.shadow.camera.near = 1;
@@ -820,14 +819,20 @@ export function createArenaGame(options) {
       placeSconce(-MAP_HALF, t, 1, 0);
       placeSconce(MAP_HALF, t, -1, 0);
     }
-    // Four mid-wall floods stay live PointLights: they are the main warm
-    // 3D illumination on the walls, snow, and fighters around the yard.
-    [[0, -MAP_HALF + 2.4], [0, MAP_HALF - 2.4], [-MAP_HALF + 2.4, 0], [MAP_HALF - 2.4, 0]].forEach(([x, z]) => {
-      const flood = new THREE.PointLight(0xffb15a, LOW_QUALITY ? 0.92 : 1.32, 46, 1.26);
-      flood.position.set(x, 2.2, z);
+    // Four mid-wall floods stay live PointLights, pulled inward so their
+    // warm pool lands on the battle floor instead of the outer snowfield.
+    [[0, -MAP_HALF + 14], [0, MAP_HALF - 14], [-MAP_HALF + 14, 0], [MAP_HALF - 14, 0]].forEach(([x, z]) => {
+      const flood = new THREE.PointLight(0xffb15a, LOW_QUALITY ? 1.15 : 1.78, 34, 1.72);
+      flood.position.set(x, 3.1, z);
       rampart.add(flood);
       wallLightObjs.push(flood);
     });
+    // Yard fill: one inward warm lamp so the pit stays readable after the
+    // sky is dimmed, without lighting the Colosseum ring.
+    const yardFill = new THREE.PointLight(0xffc48a, LOW_QUALITY ? 0.72 : 1.05, 42, 1.5);
+    yardFill.position.set(0, 16, 0);
+    rampart.add(yardFill);
+    wallLightObjs.push(yardFill);
 
     // -- Four corner guard towers: concrete footings, braced steel legs, a
     //    railed catwalk, a weathered booth with slit windows, a ladder, and a
@@ -1031,15 +1036,15 @@ export function createArenaGame(options) {
 
       const pool = new THREE.Mesh(poolGeo, towerPoolMat);
       pool.rotation.x = -Math.PI / 2;
-      pool.scale.set(1.28, 1.28, 1);
-      pool.position.set(x + inwardX * 7.2, 0.038, z + inwardZ * 7.2);
+      pool.scale.set(1.22, 1.22, 1);
+      pool.position.set(x + inwardX * 8.4, 0.038, z + inwardZ * 8.4);
       rampart.add(pool);
       wallLightObjs.push(pool);
 
-      const spot = new THREE.SpotLight(0xffc078, LOW_QUALITY ? 1.08 : 1.58, 52, Math.PI / 5.1, 0.58, 1.05);
+      const spot = new THREE.SpotLight(0xffc078, LOW_QUALITY ? 1.22 : 1.82, 42, Math.PI / 6.4, 0.42, 1.35);
       spot.position.set(lampX, lampY, lampZ);
       spot.castShadow = false;
-      spot.target.position.set(x + inwardX * 14, 0.3, z + inwardZ * 14);
+      spot.target.position.set(x + inwardX * 18, 0.2, z + inwardZ * 18);
       rampart.add(spot);
       rampart.add(spot.target);
       wallLightObjs.push(spot);
@@ -5446,13 +5451,13 @@ export function createArenaGame(options) {
   function applyVisualFlags(next) {
     visualFlags = { ...VISUAL_DEFAULTS, ...(next || {}) };
     if (visualFlags.dimming) {
-      ambient.color.setHex(0x9aabbe); ambient.intensity = 0.30;
-      hemi.intensity = 0.22;
-      sun.color.setHex(0xd7e0ec); sun.intensity = 0.38;
+      ambient.color.setHex(0x9aabbe); ambient.intensity = 0.16;
+      hemi.intensity = 0.12;
+      sun.color.setHex(0xd7e0ec); sun.intensity = 0.22;
     } else {
-      ambient.color.setHex(0xffffff); ambient.intensity = 0.92;
+      ambient.color.setHex(0xffffff); ambient.intensity = 0.85;
       hemi.intensity = 0;
-      sun.color.setHex(0xffffff); sun.intensity = 0.74;
+      sun.color.setHex(0xffffff); sun.intensity = 0.65;
     }
     for (const obj of fenceLightObjs) obj.visible = !!visualFlags.redLights;
     for (const obj of wallLightObjs) obj.visible = !!visualFlags.yellowLights;

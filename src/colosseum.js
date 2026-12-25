@@ -81,38 +81,36 @@ export function buildColosseum({ mapHalf = 50, lowQuality = false } = {}) {
   const SNOW_H = 0.07;
 
   // Vertex-lit Lambert: the towering cavea covers a huge fragment count, so
-  // per-pixel PBR against every PointLight/SpotLight is wasted work. Albedo
-  // and emissive are lifted slightly so Lambert stays as readable as the
-  // previous Standard stone/snow under the night fill.
+  // per-pixel PBR against every PointLight/SpotLight is wasted work. Keep
+  // the original dark ruined-stone contrast so the ring stays ominous
+  // against the floodlit yard.
   // instanceColor stays exclusive to limestone (terraces) and snow — never
   // share those materials with meshes that have no instanceColor (r128).
   const limestoneMat = new THREE.MeshLambertMaterial({
     color: 0xffffff, fog: false,
-    emissive: 0x2a2218, emissiveIntensity: 0.12,
+    emissive: 0x1c1610, emissiveIntensity: 0.05,
   });
   const stoneMat = new THREE.MeshLambertMaterial({
-    color: 0x6a6054, fog: false,
-    emissive: 0x221c16, emissiveIntensity: 0.10,
+    color: 0x524a40, fog: false,
+    emissive: 0x100e0b, emissiveIntensity: 0.04,
   });
   const stoneDarkMat = new THREE.MeshLambertMaterial({
-    color: 0x3a342e, fog: false,
-    emissive: 0x14110e, emissiveIntensity: 0.06,
+    color: 0x26221e, fog: false,
   });
   const travertineMat = new THREE.MeshLambertMaterial({
-    color: 0x7c7060, fog: false,
-    emissive: 0x241c14, emissiveIntensity: 0.09,
+    color: 0x645a4c, fog: false,
+    emissive: 0x14100c, emissiveIntensity: 0.035,
   });
   // Same cold night-snow as the watchtower caps / arena frost.
   const snowMat = new THREE.MeshLambertMaterial({
     color: 0xffffff, fog: false,
-    emissive: 0x9aadc0, emissiveIntensity: 0.14,
+    emissive: 0x6d7c8c, emissiveIntensity: 0.05,
   });
   const plazaSnowMat = new THREE.MeshLambertMaterial({
-    color: 0xe6eef6, fog: false,
-    emissive: 0x8ea0b4, emissiveIntensity: 0.08,
+    color: 0xc5d0da, fog: false,
   });
   const brazierMat = new THREE.MeshLambertMaterial({
-    color: 0xff7a32, emissive: 0xff5a18, emissiveIntensity: 1.45,
+    color: 0xff7a32, emissive: 0xff5a18, emissiveIntensity: 1.35,
     fog: false,
   });
 
