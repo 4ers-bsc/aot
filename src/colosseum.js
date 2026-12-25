@@ -81,35 +81,38 @@ export function buildColosseum({ mapHalf = 50, lowQuality = false } = {}) {
   const SNOW_H = 0.07;
 
   // Vertex-lit Lambert: the towering cavea covers a huge fragment count, so
-  // per-pixel PBR against every PointLight/SpotLight is wasted work. Keep the
-  // same albedo/emissive so ruined stone, snow caps, and braziers still read.
+  // per-pixel PBR against every PointLight/SpotLight is wasted work. Albedo
+  // and emissive are lifted slightly so Lambert stays as readable as the
+  // previous Standard stone/snow under the night fill.
   // instanceColor stays exclusive to limestone (terraces) and snow — never
   // share those materials with meshes that have no instanceColor (r128).
   const limestoneMat = new THREE.MeshLambertMaterial({
     color: 0xffffff, fog: false,
-    emissive: 0x1c1610, emissiveIntensity: 0.07,
+    emissive: 0x2a2218, emissiveIntensity: 0.12,
   });
   const stoneMat = new THREE.MeshLambertMaterial({
-    color: 0x5c5348, fog: false,
-    emissive: 0x16120e, emissiveIntensity: 0.06,
+    color: 0x6a6054, fog: false,
+    emissive: 0x221c16, emissiveIntensity: 0.10,
   });
   const stoneDarkMat = new THREE.MeshLambertMaterial({
-    color: 0x2c2824, fog: false,
+    color: 0x3a342e, fog: false,
+    emissive: 0x14110e, emissiveIntensity: 0.06,
   });
   const travertineMat = new THREE.MeshLambertMaterial({
-    color: 0x6e6354, fog: false,
-    emissive: 0x1a140e, emissiveIntensity: 0.05,
+    color: 0x7c7060, fog: false,
+    emissive: 0x241c14, emissiveIntensity: 0.09,
   });
   // Same cold night-snow as the watchtower caps / arena frost.
   const snowMat = new THREE.MeshLambertMaterial({
     color: 0xffffff, fog: false,
-    emissive: 0x8ea0b4, emissiveIntensity: 0.08,
+    emissive: 0x9aadc0, emissiveIntensity: 0.14,
   });
   const plazaSnowMat = new THREE.MeshLambertMaterial({
-    color: 0xdde6ef, fog: false,
+    color: 0xe6eef6, fog: false,
+    emissive: 0x8ea0b4, emissiveIntensity: 0.08,
   });
   const brazierMat = new THREE.MeshLambertMaterial({
-    color: 0xff7a32, emissive: 0xff5a18, emissiveIntensity: 1.35,
+    color: 0xff7a32, emissive: 0xff5a18, emissiveIntensity: 1.45,
     fog: false,
   });
 

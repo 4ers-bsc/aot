@@ -229,13 +229,15 @@ export function createArenaGame(options) {
   const camCenter = new THREE.Vector3(0, 0, 0);
   let following = true;
 
-  // Night-lit yard: dim global fill so the fence beacons and wall floods read,
-  // while fighters and shots stay readable in combat.
-  const ambient = new THREE.AmbientLight(0x9aabbe, 0.21);
-  const hemi = new THREE.HemisphereLight(0x7f93ab, 0x1a100c, 0.16);
+  // Night-lit yard: global fill so the fence beacons and wall floods read,
+  // while fighters and shots stay readable in combat. Fill is lifted vs the
+  // original 0.21 / 0.16 / 0.29 so dropping the rim + banner PointLights
+  // does not darken snow, fighters, or the Colosseum.
+  const ambient = new THREE.AmbientLight(0x9aabbe, 0.30);
+  const hemi = new THREE.HemisphereLight(0x7f93ab, 0x1a100c, 0.22);
   scene.add(ambient);
   scene.add(hemi);
-  const sun = new THREE.DirectionalLight(0xd7e0ec, 0.29);
+  const sun = new THREE.DirectionalLight(0xd7e0ec, 0.38);
   sun.castShadow = true;
   sun.shadow.mapSize.set(SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
   sun.shadow.camera.near = 1;
@@ -764,6 +766,8 @@ export function createArenaGame(options) {
       depthWrite: false, opacity: 0.4, side: THREE.DoubleSide,
       polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
     });
+    const towerPoolMat = poolMat.clone();
+    towerPoolMat.opacity = 0.56;
     // Shared wash/pool geos: sconces reuse these instead of allocating a
     // CircleGeometry per fixture. The wall wash is a plane kept above the
     // snow so it never slices the floor into a hard diagonal seam.
@@ -816,25 +820,13 @@ export function createArenaGame(options) {
       placeSconce(-MAP_HALF, t, 1, 0);
       placeSconce(MAP_HALF, t, -1, 0);
     }
-    // Mid-wall amber floods: painted ground pools already sit under the
-    // sconces, so a larger additive disc replaces each live PointLight.
+    // Four mid-wall floods stay live PointLights: they are the main warm
+    // 3D illumination on the walls, snow, and fighters around the yard.
     [[0, -MAP_HALF + 2.4], [0, MAP_HALF - 2.4], [-MAP_HALF + 2.4, 0], [MAP_HALF - 2.4, 0]].forEach(([x, z]) => {
-      const inwardX = x === 0 ? 0 : (x > 0 ? -1 : 1);
-      const inwardZ = z === 0 ? 0 : (z > 0 ? -1 : 1);
-      const floodPool = new THREE.Mesh(poolGeo, poolMat);
-      floodPool.rotation.x = -Math.PI / 2;
-      floodPool.scale.set(1.55, 1.55, 1);
-      floodPool.position.set(x + inwardX * 3.4, 0.038, z + inwardZ * 3.4);
-      rampart.add(floodPool);
-      wallLightObjs.push(floodPool);
-      const floodGlow = new THREE.Sprite(new THREE.SpriteMaterial({
-        map: goldGlowTex, transparent: true, blending: THREE.AdditiveBlending,
-        depthWrite: false, opacity: LOW_QUALITY ? 0.42 : 0.58,
-      }));
-      floodGlow.position.set(x, 2.2, z);
-      floodGlow.scale.set(5.4, 3.6, 1);
-      rampart.add(floodGlow);
-      wallLightObjs.push(floodGlow);
+      const flood = new THREE.PointLight(0xffb15a, LOW_QUALITY ? 0.92 : 1.32, 46, 1.26);
+      flood.position.set(x, 2.2, z);
+      rampart.add(flood);
+      wallLightObjs.push(flood);
     });
 
     // -- Four corner guard towers: concrete footings, braced steel legs, a
@@ -1037,14 +1029,14 @@ export function createArenaGame(options) {
       rampart.add(lampGlow);
       wallLightObjs.push(lampGlow);
 
-      const pool = new THREE.Mesh(poolGeo, poolMat);
+      const pool = new THREE.Mesh(poolGeo, towerPoolMat);
       pool.rotation.x = -Math.PI / 2;
-      pool.scale.set(1.15, 1.15, 1);
+      pool.scale.set(1.28, 1.28, 1);
       pool.position.set(x + inwardX * 7.2, 0.038, z + inwardZ * 7.2);
       rampart.add(pool);
       wallLightObjs.push(pool);
 
-      const spot = new THREE.SpotLight(0xffc078, LOW_QUALITY ? 0.85 : 1.22, 46, Math.PI / 5.4, 0.64, 1.1);
+      const spot = new THREE.SpotLight(0xffc078, LOW_QUALITY ? 1.08 : 1.58, 52, Math.PI / 5.1, 0.58, 1.05);
       spot.position.set(lampX, lampY, lampZ);
       spot.castShadow = false;
       spot.target.position.set(x + inwardX * 14, 0.3, z + inwardZ * 14);
@@ -5454,13 +5446,13 @@ export function createArenaGame(options) {
   function applyVisualFlags(next) {
     visualFlags = { ...VISUAL_DEFAULTS, ...(next || {}) };
     if (visualFlags.dimming) {
-      ambient.color.setHex(0x9aabbe); ambient.intensity = 0.21;
-      hemi.intensity = 0.16;
-      sun.color.setHex(0xd7e0ec); sun.intensity = 0.29;
+      ambient.color.setHex(0x9aabbe); ambient.intensity = 0.30;
+      hemi.intensity = 0.22;
+      sun.color.setHex(0xd7e0ec); sun.intensity = 0.38;
     } else {
-      ambient.color.setHex(0xffffff); ambient.intensity = 0.85;
+      ambient.color.setHex(0xffffff); ambient.intensity = 0.92;
       hemi.intensity = 0;
-      sun.color.setHex(0xffffff); sun.intensity = 0.65;
+      sun.color.setHex(0xffffff); sun.intensity = 0.74;
     }
     for (const obj of fenceLightObjs) obj.visible = !!visualFlags.redLights;
     for (const obj of wallLightObjs) obj.visible = !!visualFlags.yellowLights;

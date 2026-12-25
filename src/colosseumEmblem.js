@@ -204,7 +204,7 @@ export function buildEmblemEtchMesh(terraceSlots, tierMax) {
     map,
     emissive: 0xffffff,
     emissiveMap: map,
-    emissiveIntensity: 0.26,
+    emissiveIntensity: 0.36,
     fog: false,
     transparent: true,
     alphaTest: 0.4,
