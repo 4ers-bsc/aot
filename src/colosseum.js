@@ -8,7 +8,9 @@
 //     curved arch rings, attic chunks, braziers and one snow-cap InstancedMesh;
 //   * one extra seat-hugging etch mesh carries the crowned-ape inlay;
 //   * no shadow casters, shared geometries/materials, fog disabled so the
-//     outer rim still reads when the player enables distance fog.
+//     outer rim still reads when the player enables distance fog;
+//   * Lambert stone/snow/inlay so the cavea is vertex-lit instead of
+//     evaluating every arena PointLight/SpotLight per pixel.
 import * as THREE from "three";
 import { buildEmblemEtchMesh, seatEmblemInk } from "./colosseumEmblem.js";
 
@@ -78,32 +80,37 @@ export function buildColosseum({ mapHalf = 50, lowQuality = false } = {}) {
   const CROWD_STEP = lowQuality ? 0.4 : 0.28;
   const SNOW_H = 0.07;
 
-  const limestoneMat = new THREE.MeshStandardMaterial({
-    color: 0xffffff, roughness: 0.95, metalness: 0.03, fog: false,
+  // Vertex-lit Lambert: the towering cavea covers a huge fragment count, so
+  // per-pixel PBR against every PointLight/SpotLight is wasted work. Keep the
+  // same albedo/emissive so ruined stone, snow caps, and braziers still read.
+  // instanceColor stays exclusive to limestone (terraces) and snow — never
+  // share those materials with meshes that have no instanceColor (r128).
+  const limestoneMat = new THREE.MeshLambertMaterial({
+    color: 0xffffff, fog: false,
     emissive: 0x1c1610, emissiveIntensity: 0.07,
   });
-  const stoneMat = new THREE.MeshStandardMaterial({
-    color: 0x5c5348, roughness: 0.96, metalness: 0.03, fog: false,
+  const stoneMat = new THREE.MeshLambertMaterial({
+    color: 0x5c5348, fog: false,
     emissive: 0x16120e, emissiveIntensity: 0.06,
   });
-  const stoneDarkMat = new THREE.MeshStandardMaterial({
-    color: 0x2c2824, roughness: 0.97, metalness: 0.02, fog: false,
+  const stoneDarkMat = new THREE.MeshLambertMaterial({
+    color: 0x2c2824, fog: false,
   });
-  const travertineMat = new THREE.MeshStandardMaterial({
-    color: 0x6e6354, roughness: 0.93, metalness: 0.04, fog: false,
+  const travertineMat = new THREE.MeshLambertMaterial({
+    color: 0x6e6354, fog: false,
     emissive: 0x1a140e, emissiveIntensity: 0.05,
   });
   // Same cold night-snow as the watchtower caps / arena frost.
-  const snowMat = new THREE.MeshStandardMaterial({
-    color: 0xffffff, roughness: 0.88, metalness: 0.02, fog: false,
+  const snowMat = new THREE.MeshLambertMaterial({
+    color: 0xffffff, fog: false,
     emissive: 0x8ea0b4, emissiveIntensity: 0.08,
   });
-  const plazaSnowMat = new THREE.MeshStandardMaterial({
-    color: 0xdde6ef, roughness: 0.9, metalness: 0.02, fog: false,
+  const plazaSnowMat = new THREE.MeshLambertMaterial({
+    color: 0xdde6ef, fog: false,
   });
-  const brazierMat = new THREE.MeshStandardMaterial({
+  const brazierMat = new THREE.MeshLambertMaterial({
     color: 0xff7a32, emissive: 0xff5a18, emissiveIntensity: 1.35,
-    roughness: 0.4, metalness: 0.1, fog: false,
+    fog: false,
   });
 
   const boxGeo = new THREE.BoxGeometry(1, 1, 1);
