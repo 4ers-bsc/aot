@@ -88,6 +88,10 @@ const MAX_PIXEL_RATIO = 1.5;
 const SHADOW_MAP_SIZE = LOW_QUALITY ? 1024 : 1536;
 const MATCH_RENDER_MS = 1000 / 60;
 const LOBBY_RENDER_MS = 1000 / 30;
+// Shadow maps are the expensive extra pass. Freeze them on the idle lobby
+// after the map/camera settle, and refresh at ~30 Hz during a live match.
+const MATCH_SHADOW_MS = 1000 / 30;
+const LOBBY_SHADOW_SETTLE_MS = 1800;
 
 // Touch-primary devices get tap/drag/pinch controls + wording; everything else
 // keeps mouse wording (click/drag/scroll). A coarse primary pointer covers
@@ -159,6 +163,37 @@ export function createArenaGame(options) {
   // PCF is cheaper than multi-tap PCFSoft and still reads as a contact shadow
   // on fighters, walls, towers, trees, and key props.
   renderer.shadowMap.type = THREE.PCFShadowMap;
+  // Drive updates ourselves: one bake on lobby map/camera reset, ~30 Hz in combat.
+  renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.needsUpdate = true;
+  let shadowMapDirty = true;
+  let lobbyShadowUntil = 0;
+  let lastShadowAt = 0;
+  function markShadowDirty(settleMs = 0) {
+    shadowMapDirty = true;
+    if (settleMs > 0) lobbyShadowUntil = performance.now() + settleMs;
+  }
+  // Full-screen chrome that hides the arena canvas. Simulation / net / UI keep
+  // ticking; only renderer.render is skipped until the overlay closes.
+  function arenaCoveredByOverlay() {
+    const body = document.body;
+    if (body.classList.contains("admin-open") || body.classList.contains("maintenance-on")) return true;
+    if (body.classList.contains("home-intro-active")) return true;
+    const splash = document.getElementById("appLoading");
+    if (splash && splash.isConnected && !splash.classList.contains("fade-out")) return true;
+    if (document.getElementById("maintenanceOverlay")) return true;
+    const shown = (id) => {
+      const el = document.getElementById(id);
+      return !!(el && el.classList.contains("show"));
+    };
+    if (shown("whitepaperOverlay") || shown("profileOverlay") || shown("howToOverlay")) return true;
+    if (shown("leaderboardOverlay") || shown("buyGulagOverlay") || shown("pvpSizeOverlay")) return true;
+    if (shown("pauseOverlay") || shown("onboardOverlay")) return true;
+    if (document.querySelector(".overlay.game-ui.show")) return true;
+    const gameOver = document.getElementById("gameOver");
+    if (gameOver && !gameOver.classList.contains("hidden")) return true;
+    return false;
+  }
   renderer.setClearColor(theme.bg, 1);
   renderer.domElement.classList.add("arena-canvas");
   mount.appendChild(renderer.domElement);
@@ -267,7 +302,7 @@ export function createArenaGame(options) {
   }
   const ground = new THREE.Mesh(
     new THREE.PlaneGeometry(MAP_WORLD, MAP_WORLD),
-    new THREE.MeshStandardMaterial({ map: makeGroundTex(theme.ground), roughness: 1, metalness: 0 })
+    new THREE.MeshLambertMaterial({ map: makeGroundTex(theme.ground) })
   );
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
@@ -290,14 +325,9 @@ export function createArenaGame(options) {
   function applySnowStyle() {
     const pack = getSnowPack({ lowQuality: LOW_QUALITY, anisotropy: snowAnisotropy });
     const mat = ground.material;
+    // r128 Lambert is vertex-lit: keep the snow albedo, skip PBR roughness
+    // maps and unsupported bump/normal slots so the shader stays valid.
     mat.map = pack.albedo;
-    mat.bumpMap = pack.bump || null;
-    mat.bumpScale = pack.bumpScale;
-    mat.normalMap = pack.normal;
-    mat.normalScale = new THREE.Vector2(pack.normalScale, pack.normalScale);
-    mat.roughnessMap = pack.roughness;
-    mat.roughness = 1;
-    mat.metalness = 0;
     mat.needsUpdate = true;
     applySnowBrightness();
     if (snowEdgeReady) paintSnowEdges();
@@ -430,7 +460,7 @@ export function createArenaGame(options) {
     const addObj = (obj) => { scene.add(obj); wallObjects.push(obj); return obj; };
 
     // Near-black underside slab behind each wall (matches the fortress rampart).
-    const sideMat = new THREE.MeshStandardMaterial({ color: 0x0b0b0e, roughness: 0.92, metalness: 0.12 });
+    const sideMat = new THREE.MeshLambertMaterial({ color: 0x0b0b0e });
     [
       { x: 0,         z: -MAP_HALF, ry: 0 },
       { x: 0,         z:  MAP_HALF, ry: Math.PI },
@@ -446,7 +476,7 @@ export function createArenaGame(options) {
     // Bottom cap
     const btm = new THREE.Mesh(
       new THREE.PlaneGeometry(MAP_WORLD, MAP_WORLD),
-      new THREE.MeshStandardMaterial({ color: 0x030302, roughness: 1 })
+      new THREE.MeshLambertMaterial({ color: 0x030302 })
     );
     btm.rotation.x = Math.PI / 2;
     btm.position.y = -DEPTH;
@@ -582,8 +612,8 @@ export function createArenaGame(options) {
       t.repeat.set(Math.max(1, Math.round(RUN / 10)), WALL_LOW / 2.8); // ~2-unit bricks, not stretched by the taller wall
       return t;
     })();
-    const brickWallMat = new THREE.MeshStandardMaterial({
-      map: brickFaceTex, roughness: 0.6, metalness: 0.35,
+    const brickWallMat = new THREE.MeshLambertMaterial({
+      map: brickFaceTex,
       emissive: 0x0b0b0e, emissiveIntensity: 0.35,
     });
     // Brick texture only on the four upright faces; the top and bottom get the
@@ -838,18 +868,18 @@ export function createArenaGame(options) {
     //    railed catwalk, a weathered booth with slit windows, a ladder, and a
     //    hooded searchlight aimed into the yard. Cosmetic only — they sit on
     //    the wall centreline outside the play boundary.
-    const concreteMat = new THREE.MeshStandardMaterial({ color: 0x6d6a62, roughness: 0.94, metalness: 0.05 });
+    const concreteMat = new THREE.MeshLambertMaterial({ color: 0x6d6a62 });
     const rustSteelMat = new THREE.MeshStandardMaterial({ color: 0x3c3934, roughness: 0.64, metalness: 0.7 });
     const darkSteelMat = new THREE.MeshStandardMaterial({ color: 0x23262b, roughness: 0.5, metalness: 0.78 });
     const cabMat = new THREE.MeshStandardMaterial({ color: 0x2a2824, roughness: 0.72, metalness: 0.4 });
     const roofMat = new THREE.MeshStandardMaterial({ color: 0x3a3731, roughness: 0.8, metalness: 0.52 });
-    const slitMat = new THREE.MeshStandardMaterial({
-      color: 0x1a1208, emissive: 0xffb24a, emissiveIntensity: 0.95, roughness: 0.42, metalness: 0.12,
+    const slitMat = new THREE.MeshLambertMaterial({
+      color: 0x1a1208, emissive: 0xffb24a, emissiveIntensity: 0.95,
     });
     const lensMat = new THREE.MeshStandardMaterial({
       color: 0xffe2a8, emissive: 0xffc56a, emissiveIntensity: 1.55, roughness: 0.24, metalness: 0.18,
     });
-    const snowCapMat = new THREE.MeshStandardMaterial({ color: 0xdde6ef, roughness: 0.88, metalness: 0.02 });
+    const snowCapMat = new THREE.MeshLambertMaterial({ color: 0xdde6ef });
     const unitBoxGeo = new THREE.BoxGeometry(1, 1, 1);
     const footingGeo = new THREE.BoxGeometry(1.28, 0.52, 1.28);
     const plinthGeo = new THREE.BoxGeometry(T_W + 0.35, 0.38, T_W + 0.35);
@@ -1126,7 +1156,7 @@ export function createArenaGame(options) {
       const tex = new THREE.CanvasTexture(c);
       const repaint = () => { paint(); tex.needsUpdate = true; };
       try { document.fonts?.load('700 100px "Black Ops One"').then(() => { state.fontReady = true; repaint(); }).catch(() => {}); } catch (_) {}
-      const clothMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.62, metalness: 0.08, emissive: 0x1c140c, emissiveIntensity: 0.22, side: THREE.DoubleSide });
+      const clothMat = new THREE.MeshLambertMaterial({ map: tex, emissive: 0x1c140c, emissiveIntensity: 0.22, side: THREE.DoubleSide });
 
       const grp = new THREE.Group();
       const banner = new THREE.Mesh(makeClothBanner(w, h), clothMat);
@@ -1347,8 +1377,8 @@ export function createArenaGame(options) {
       paint(g, CW, CH, state);
       // Emissive lift keeps the dark field and logos readable under the night
       // lighting, like the banners' own emissive cloth.
-      const mat = new THREE.MeshStandardMaterial({
-        map: tex, roughness: 0.7, metalness: 0.05, emissive: 0xffffff, emissiveMap: tex,
+      const mat = new THREE.MeshLambertMaterial({
+        map: tex, emissive: 0xffffff, emissiveMap: tex,
         emissiveIntensity: 0.35, side: THREE.DoubleSide,
       });
       return { mat, state, repaint };
@@ -1483,6 +1513,14 @@ export function createArenaGame(options) {
   // -- Fighters -------------------------------------------------------------
   function box(w, h, d, color) {
     const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshStandardMaterial({ color, roughness: 0.85, metalness: 0.05 }));
+    m.castShadow = true;
+    m.receiveShadow = true;
+    return m;
+  }
+  // Matte world props (trees, snow caps, stone merlons) skip PBR; fighters keep
+  // MeshStandardMaterial via box() so skins stay unchanged.
+  function matteBox(w, h, d, color) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshLambertMaterial({ color }));
     m.castShadow = true;
     m.receiveShadow = true;
     return m;
@@ -2574,8 +2612,8 @@ export function createArenaGame(options) {
       scx.stroke();
     }
     const stoneTex = new THREE.CanvasTexture(stoneCanvas);
-    const stoneMat = new THREE.MeshStandardMaterial({
-      map: stoneTex, color: 0x9a9c9f, roughness: 0.95, metalness: 0.0,
+    const stoneMat = new THREE.MeshLambertMaterial({
+      map: stoneTex, color: 0x9a9c9f,
     });
     const stoneMesh = (w, h, d) => {
       const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), stoneMat);
@@ -2584,10 +2622,10 @@ export function createArenaGame(options) {
     const base  = stoneMesh(4.0, 0.5,  4.0); base.position.y  = 0.25;
     const body  = stoneMesh(3.2, 11.0, 3.2); body.position.y  = 6.0;
     const par   = stoneMesh(3.8, 0.6,  3.8); par.position.y   = 11.8;
-    const psnow = box(3.9, 0.22, 3.9, 0xdde9f5); psnow.position.y = 12.22;
+    const psnow = matteBox(3.9, 0.22, 3.9, 0xdde9f5); psnow.position.y = 12.22;
     [[-1.3,-1.3],[-1.3,1.3],[1.3,-1.3],[1.3,1.3]].forEach(([bx, bz]) => {
-      const bt  = box(1.0, 1.4,  1.0, 0x7a7a7a); bt.position.set(bx, 12.9,  bz); g.add(bt);
-      const bsn = box(1.1, 0.22, 1.1, 0xe4eef7); bsn.position.set(bx, 13.71, bz); g.add(bsn);
+      const bt  = matteBox(1.0, 1.4,  1.0, 0x7a7a7a); bt.position.set(bx, 12.9,  bz); g.add(bt);
+      const bsn = matteBox(1.1, 0.22, 1.1, 0xe4eef7); bsn.position.set(bx, 13.71, bz); g.add(bsn);
     });
     // Gold GULAG cloth draped flat on top of the tower
     const clothCanvas = document.createElement("canvas");
@@ -2613,8 +2651,8 @@ export function createArenaGame(options) {
     g.add(cloth);
     // Warm-lit arrow-slit windows, two storeys on every face. Instanced —
     // all eight slits on a tower cost a single draw call.
-    const winMat = new THREE.MeshStandardMaterial({
-      color: 0x1a1206, emissive: 0xffb23e, emissiveIntensity: 1.15, roughness: 0.6,
+    const winMat = new THREE.MeshLambertMaterial({
+      color: 0x1a1206, emissive: 0xffb23e, emissiveIntensity: 1.15,
     });
     const wins = new THREE.InstancedMesh(new THREE.BoxGeometry(0.26, 0.62, 0.1), winMat, 8);
     {
@@ -2650,7 +2688,7 @@ export function createArenaGame(options) {
     if (!decoBits.length) return;
     const mesh = new THREE.InstancedMesh(
       new THREE.BoxGeometry(1, 1, 1),
-      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85 }),
+      new THREE.MeshLambertMaterial({ color: 0xffffff }),
       decoBits.length
     );
     mesh.castShadow = false; // tiny grass/tuft/bloom scatter; shadows stay on fighters, walls, towers, trees, key props
@@ -2710,7 +2748,7 @@ export function createArenaGame(options) {
     const COUNT = 130;
     const stones = new THREE.InstancedMesh(
       new THREE.DodecahedronGeometry(0.17, 0),
-      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, flatShading: true }),
+      new THREE.MeshLambertMaterial({ color: 0xffffff }),
       COUNT
     );
     stones.castShadow = false;
@@ -2740,15 +2778,15 @@ export function createArenaGame(options) {
     const rand = rng || Math.random.bind(Math);
     const sc = 0.68 + rand() * 0.66;            // 0.68 – 1.34 scale
     const g = new THREE.Group();
-    const trunk = box(0.5, 1.6, 0.5, 0x5c3d1e); trunk.position.y = 0.8;
+    const trunk = matteBox(0.5, 1.6, 0.5, 0x5c3d1e); trunk.position.y = 0.8;
     // Two foliage shades so a stand of trees doesn't read as copy-paste
     const dark = rand() < 0.45;
-    const f1 = box(2.0, 1.4, 2.0, dark ? 0x27522a : 0x2d5e2a); f1.position.y = 2.0;
-    const f2 = box(1.3, 1.2, 1.3, dark ? 0x1f451e : 0x254f22); f2.position.y = 3.0;
+    const f1 = matteBox(2.0, 1.4, 2.0, dark ? 0x27522a : 0x2d5e2a); f1.position.y = 2.0;
+    const f2 = matteBox(1.3, 1.2, 1.3, dark ? 0x1f451e : 0x254f22); f2.position.y = 3.0;
     // Snow resting on each canopy tier — ties the trees to the falling snow,
     // snow-capped peaks and towers. Tiny slabs, so they skip the shadow pass.
-    const s1 = box(2.06, 0.16, 2.06, 0xe6eef6); s1.position.y = 2.76; s1.castShadow = false;
-    const s2 = box(1.36, 0.14, 1.36, 0xf1f6fb); s2.position.y = 3.65; s2.castShadow = false;
+    const s1 = matteBox(2.06, 0.16, 2.06, 0xe6eef6); s1.position.y = 2.76; s1.castShadow = false;
+    const s2 = matteBox(1.36, 0.14, 1.36, 0xf1f6fb); s2.position.y = 3.65; s2.castShadow = false;
     g.add(trunk, f1, f2, s1, s2);
     g.scale.setScalar(sc * PROP_SCALE);
     g.position.set(x, 0, z);
@@ -2763,12 +2801,12 @@ export function createArenaGame(options) {
     // Rocky base + snow-capped cone.
     const rock = new THREE.Mesh(
       new THREE.ConeGeometry(2.6, 2.2, 7),
-      new THREE.MeshStandardMaterial({ color: 0x8b8f96, roughness: 1, flatShading: true })
+      new THREE.MeshLambertMaterial({ color: 0x8b8f96 })
     );
     rock.position.y = 1.1; rock.castShadow = true; rock.receiveShadow = true;
     const snow = new THREE.Mesh(
       new THREE.ConeGeometry(1.7, 2.4, 7),
-      new THREE.MeshStandardMaterial({ color: 0xf4f8fb, roughness: 0.9, flatShading: true })
+      new THREE.MeshLambertMaterial({ color: 0xf4f8fb })
     );
     snow.position.y = 2.6; snow.castShadow = true;
     g.add(rock, snow);
@@ -2785,12 +2823,12 @@ export function createArenaGame(options) {
     const sz = (1.1 + rng() * 0.8) * PROP_SCALE;
     const rock = new THREE.Mesh(
       new THREE.SphereGeometry(sz, 6, 5),
-      new THREE.MeshStandardMaterial({ color: 0x7a7875, roughness: 1, flatShading: true }),
+      new THREE.MeshLambertMaterial({ color: 0x7a7875 }),
     );
     rock.position.y = sz * 0.45;
     rock.rotation.set(rng() * 0.6, rng() * Math.PI * 2, rng() * 0.6);
     rock.castShadow = true;
-    const snowCap = box(sz * 1.3, sz * 0.32, sz * 1.3, 0xdde9f5);
+    const snowCap = matteBox(sz * 1.3, sz * 0.32, sz * 1.3, 0xdde9f5);
     snowCap.position.y = sz * 1.0;
     g.add(rock, snowCap);
     g.position.set(x, 0, z);
@@ -2806,7 +2844,7 @@ export function createArenaGame(options) {
     // Cylinder lying on its side: rotate so axis runs along local X, then spin in Y.
     const logMesh = new THREE.Mesh(
       new THREE.CylinderGeometry(thick, thick * 1.12, len, 7),
-      new THREE.MeshStandardMaterial({ color: 0x4a2e12, roughness: 1, metalness: 0 })
+      new THREE.MeshLambertMaterial({ color: 0x4a2e12 })
     );
     logMesh.rotation.z = Math.PI / 2;  // lay flat
     logMesh.position.y = thick;         // sit on ground
@@ -3279,7 +3317,7 @@ export function createArenaGame(options) {
       geo.translate(0, 0.5, 0); // grow up from ground level
       const reeds = new THREE.InstancedMesh(
         geo,
-        new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1 }),
+        new THREE.MeshLambertMaterial({ color: 0xffffff }),
         REEDS
       );
       reeds.castShadow = false;
@@ -3312,7 +3350,7 @@ export function createArenaGame(options) {
       const PADS = 14;
       const pads = new THREE.InstancedMesh(
         new THREE.CircleGeometry(0.44, 10),
-        new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 }),
+        new THREE.MeshLambertMaterial({ color: 0xffffff }),
         PADS
       );
       pads.castShadow = false;
@@ -3337,7 +3375,7 @@ export function createArenaGame(options) {
 
       // Winter bank dressing: frosted grass, wet stones, rocky clumps, and
       // snow-dusted twigs. All instanced, decorative only — no collision.
-      const bankMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92, metalness: 0.02 });
+      const bankMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
       const placeBank = (meshInst, count, distMin, distMax, y, scaleFn, colorFn) => {
         let n = 0;
         for (let attempt = 0; attempt < count * 8 && n < count; attempt++) {
@@ -3516,6 +3554,7 @@ export function createArenaGame(options) {
     buildBiomeOverlay(rng);
     paintSnowEdges();
     applyVisualFlags(visualFlags);
+    markShadowDirty(LOBBY_SHADOW_SETTLE_MS);
     // Collision / LOS / spawn must use the same solids as the authoritative
     // match server. generateArena() is the shared source of truth; copying it
     // here keeps a future visual-only RNG draw from silently desyncing guns.
@@ -4920,6 +4959,7 @@ export function createArenaGame(options) {
     perspective = "offline";
     controllable = false;
     following = false;
+    markShadowDirty(LOBBY_SHADOW_SETTLE_MS);
   }
   function reviveFighter(f, x, z) {
     Object.assign(f, { hp: f.maxHp, dead: false, cdTimer: 0, atkAnim: 0, hurt: 0, moving: false, target: null, attackTarget: null, chargeTimer: 0 });
@@ -5104,6 +5144,7 @@ export function createArenaGame(options) {
     camera.top = FRUSTUM; camera.bottom = -FRUSTUM;
     camera.updateProjectionMatrix();
     renderer.setSize(dim.w, dim.h, false);
+    markShadowDirty();
   }
   const ro = new ResizeObserver(onResize);
   ro.observe(mount);
@@ -5229,8 +5270,10 @@ export function createArenaGame(options) {
   let fpsLastTime = performance.now();
   // Simulation, interpolation, and input stay on every rAF. GPU work is
   // capped separately: 60 fps in a live match, 30 fps on the home/lobby
-  // preview, and no renderer.render while the tab is hidden.
+  // preview, and no renderer.render while the tab is hidden or a full-screen
+  // overlay covers the arena canvas.
   let lastRenderAt = 0;
+  let arenaWasCovered = false;
   // The 3D scene renders on the capped cadence below, but the 2D HUD/minimap
   // only need to refresh a few times a second — a player can't read text or a
   // radar blip updating faster than ~20 Hz. Throttling these DOM/canvas writes
@@ -5354,7 +5397,9 @@ export function createArenaGame(options) {
 
     const nowMs = performance.now();
     const minRenderMs = viewIsGame ? MATCH_RENDER_MS : LOBBY_RENDER_MS;
-    const shouldRender = !document.hidden && (nowMs - lastRenderAt) >= (minRenderMs - 1.25);
+    const overlayCovered = arenaCoveredByOverlay();
+    if (overlayCovered || document.hidden) arenaWasCovered = true;
+    const shouldRender = !document.hidden && !overlayCovered && (nowMs - lastRenderAt) >= (minRenderMs - 1.25);
 
     if (settings.fps && shouldRender) {
       fpsFrames++;
@@ -5439,6 +5484,24 @@ export function createArenaGame(options) {
     }
     if (shouldRender) {
       lastRenderAt = nowMs;
+      if (arenaWasCovered) {
+        markShadowDirty(viewIsGame ? 0 : LOBBY_SHADOW_SETTLE_MS);
+        arenaWasCovered = false;
+      }
+      // autoUpdate stays off. Lobby: bake once the map/banners settle.
+      // Match: refresh at ~30 Hz so moving fighters keep contact shadows
+      // without paying a 1536² pass on every 60 fps frame.
+      if (viewIsGame) {
+        if ((nowMs - lastShadowAt) >= (MATCH_SHADOW_MS - 1.25) || shadowMapDirty) {
+          renderer.shadowMap.needsUpdate = true;
+          lastShadowAt = nowMs;
+          shadowMapDirty = false;
+        }
+      } else if (shadowMapDirty || nowMs < lobbyShadowUntil) {
+        renderer.shadowMap.needsUpdate = true;
+        shadowMapDirty = false;
+        lastShadowAt = nowMs;
+      }
       renderer.render(scene, camera);
     }
     requestAnimationFrame(animate);
@@ -5507,6 +5570,7 @@ export function createArenaGame(options) {
       document.body.classList.toggle("in-game", viewIsGame);
       applyTheme(viewIsGame ? "game" : "lobby");
       if (!viewIsGame) idleArena(); // returning to the lobby restores the showcase arena
+      markShadowDirty(viewIsGame ? 0 : LOBBY_SHADOW_SETTLE_MS);
       showTimer();
       showMatchNo();
       if (viewIsGame) { renderWeaponPanel(player.weapon); }
@@ -5653,6 +5717,7 @@ export function createArenaGame(options) {
       // Start every match fully zoomed out; the player can scroll in from there.
       camera.zoom = ZOOM_MIN;
       camera.updateProjectionMatrix();
+      markShadowDirty();
     },
     receivePlayerState(userId, snap) {
       if (!snap || foeMode !== "net") return;

@@ -4,7 +4,7 @@
 //
 // Cost profile (built once, never touched again):
 //   * exactly TWO draw calls:
-//       1. outer snow ground: one flat plane, lit MeshStandardMaterial using
+//       1. outer snow ground: one flat plane, lit MeshLambertMaterial using
 //          the ALREADY-LOADED arena snow albedo (getSnowPack) with a cool
 //          dark charcoal tint, world-space UVs matched to the arena floor so the
 //          snow grain lines up seamlessly. No new textures.
@@ -66,8 +66,9 @@ export function buildOuterTerrain({ mapHalf = 50, ledgeOut = 53.2, keepOut = 0 }
     for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i) / mapWorld + 0.5, 0.5 - p.getZ(i) / mapWorld);
     uv.needsUpdate = true;
   }
-  // Lit, so the shared snow normal map produces the same drifts as inside.
-  const snowMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 0, fog: false });
+  // Vertex-lit Lambert: same shared snow albedo as the arena floor, without
+  // per-pixel PBR. r128 Lambert has no roughness/metalness/normal slots.
+  const snowMat = new THREE.MeshLambertMaterial({ color: 0xffffff, fog: false });
   snowMat.color.set(OUTER_BLACKISH_SNOW); // locked blackish tone (sRGB hex)
   const snow = new THREE.Mesh(snowGeo, snowMat);
   snow.name = "outerSnow";
@@ -83,9 +84,6 @@ export function buildOuterTerrain({ mapHalf = 50, ledgeOut = 53.2, keepOut = 0 }
   function applySnowPack(pack) {
     if (!pack) return;
     snowMat.map = pack.albedo || null;
-    snowMat.normalMap = pack.normal || null;
-    const ns = pack.normalScale ?? 1;
-    snowMat.normalScale = new THREE.Vector2(ns, ns);
     snowMat.color.set(OUTER_BLACKISH_SNOW); // keep the locked blackish tone (sRGB hex)
     snowMat.needsUpdate = true;
   }
