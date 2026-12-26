@@ -1,6 +1,7 @@
-// Compact $GULAG stats widget, pinned to the right edge. Shows live market
-// cap, price, and holders. Hidden during splash, intro, matches, admin, and
-// maintenance so it never covers gameplay or those overlays.
+// Compact $GULAG stats widget. Desktop: pinned to the right edge. Mobile:
+// docked as a bottom strip so it never covers the header or hero title.
+// Shows live market cap, price, and holders. Hidden during splash, intro,
+// matches, admin, and maintenance so it never covers gameplay or those overlays.
 
 import { DEXSCREENER_URL, GULAG_TOKEN, gulagMintConfigured } from "./gulag-token.js";
 

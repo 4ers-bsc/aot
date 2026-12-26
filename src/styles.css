@@ -258,13 +258,17 @@ textarea:focus {
   top: 0;
   left: 0;
   right: 0;
-  z-index: 6;
+  z-index: 10;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
   padding: 0 28px;
   height: 64px;
+  /* Above .home-screen / .home-sections (z-index 6) so the fixed header stays
+     tappable on the mobile homepage, where those layers join the page flow
+     with pointer-events: auto. Still below overlays (20), splash, and intro. */
+  pointer-events: auto;
 }
 
 .site-nav-brand {
@@ -4051,6 +4055,7 @@ body.home-intro-active {
 
   .site-nav {
     position: fixed;
+    z-index: 10;
     background: rgba(0, 0, 0, 0.55);
     backdrop-filter: blur(10px);
     -webkit-backdrop-filter: blur(10px);
@@ -4067,6 +4072,8 @@ body.home-intro-active {
     display: block;
     z-index: 6;
     pointer-events: auto;
+    /* Clear the docked $GULAG strip so the info tiles can scroll above it. */
+    padding-bottom: calc(58px + env(safe-area-inset-bottom, 0px));
   }
   .hero-section,
   .home-actions,
@@ -6785,19 +6792,73 @@ body:has(#appLoading) .gulag-chart {
   display: none !important;
 }
 
-@media (hover: none), (pointer: coarse), (max-width: 720px) {
+@media (max-width: 860px), (hover: none), (pointer: coarse) {
   .gulag-chart {
-    /* Sit under the nav on the right so the compact card never covers
-       CONNECT WALLET / PLAY or the home action row. */
-    top: calc(76px + env(safe-area-inset-top, 0px));
+    /* Dock as a compact bottom strip so the card never covers the header
+       or the THE GULAG hero title. Desktop keeps the right-edge card. */
+    top: auto;
     right: calc(10px + env(safe-area-inset-right, 0px));
-    width: min(156px, calc(100vw - 20px - env(safe-area-inset-right, 0px)));
+    left: calc(10px + env(safe-area-inset-left, 0px));
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    width: auto;
+    flex-direction: row;
+    align-items: stretch;
     transform: none;
+    border-radius: 10px;
+    background:
+      linear-gradient(180deg, rgba(255, 255, 255, 0.05), transparent 42%),
+      rgba(8, 4, 5, 0.88);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
   }
 
   .gulag-chart:hover,
   .gulag-chart:focus-within {
     transform: none;
+  }
+
+  .gulag-chart-bar {
+    flex: 0 0 auto;
+    gap: 6px;
+    padding: 0 8px 0 10px;
+    border-bottom: none;
+    border-right: 1px solid rgba(195, 21, 33, 0.28);
+  }
+
+  .gulag-chart-metrics {
+    flex: 1 1 auto;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-evenly;
+    gap: 0;
+    min-width: 0;
+    padding: 7px 8px;
+  }
+
+  .gulag-chart-metric {
+    flex: 1 1 0;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 1px;
+    min-width: 0;
+    padding: 0 6px;
+  }
+
+  .gulag-chart-metric + .gulag-chart-metric {
+    border-left: 1px solid rgba(173, 141, 143, 0.22);
+  }
+
+  .gulag-chart-metric-label {
+    font-size: 0.48rem;
+    letter-spacing: 0.12em;
+  }
+
+  .gulag-chart-metric-value {
+    font-size: 0.72rem;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 }
 
@@ -6809,7 +6870,7 @@ body:has(#appLoading) .gulag-chart {
     transform: translateY(-50%);
   }
 
-  @media (hover: none), (pointer: coarse), (max-width: 720px) {
+  @media (max-width: 860px), (hover: none), (pointer: coarse) {
     .gulag-chart,
     .gulag-chart:hover,
     .gulag-chart:focus-within {
