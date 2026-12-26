@@ -159,6 +159,9 @@ textarea:focus {
      stretching to the full document height. */
   position: fixed;
   inset: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
 }
 
 .arena-canvas {
@@ -3556,25 +3559,15 @@ body.home-intro-active {
 }
 
 .holdings-coin {
-  width: 46px;
-  height: 46px;
+  width: 56px;
+  height: 56px;
   margin: 0 auto 10px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 50%;
-  font-family: var(--font-head);
-  font-size: 9px;
-  letter-spacing: 0.02em;
-  color: #270608;
-  background: radial-gradient(circle at 35% 30%, #f04551, #c31521 55%, #9b0913);
-  border: 1px solid rgba(255, 133, 141, 0.6);
-  /* Embossed coin: highlight rim on top, shaded rim below. */
-  box-shadow:
-    inset 0 1px 2px rgba(255, 255, 255, 0.55),
-    inset 0 -2px 3px rgba(0, 0, 0, 0.35),
-    0 3px 8px rgba(0, 0, 0, 0.5);
-  text-shadow: 0 1px 0 rgba(255, 140, 148, 0.5);
+  display: block;
+  object-fit: contain;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
 }
 
 .holdings-amount {
@@ -4020,26 +4013,40 @@ body.home-intro-active {
 @media (max-width: 860px) {
   /* The home content below drops position:absolute for a natural flow, which
      would otherwise let this positioned-but-z-index:auto layer paint above it
-     (positioned elements stack above non-positioned in-flow content). Pin it
-     behind everything so the arena stays a background, not an overlay.
-     Scoped to :not(.in-game) — neither .shell nor .arena-shell establish a
-     stacking context of their own (position:relative with no z-index), so an
-     unconditional negative z-index here sinks the whole 3D canvas below the
-     opaque <body> background at the document root, including mid-match —
-     the arena would render, just entirely invisible behind the page. */
-  .arena-mount { position: fixed; }
-  body:not(.in-game) .arena-mount { z-index: -1; }
+     (positioned elements stack above non-positioned in-flow content). Keep the
+     live arena as a full-viewport homepage background, matching desktop, and
+     lift the in-flow home chrome above it with an explicit stacking order.
+     A negative z-index is not used: neither .shell nor .arena-shell establish
+     a stacking context, so z-index:-1 sinks the canvas below the opaque
+     <body> background and the arena disappears. */
+  .arena-mount {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100vh;
+    height: 100dvh;
+    z-index: 0;
+  }
 
-  /* The world overlays (vignette, grain, scanlines, glitch) exist to keep the
-     hero readable over the visible battlefield. Here the battlefield is parked
-     invisibly behind the opaque page (z-index -1 above), so these fixed layers
-     would only paint over the in-flow home content and dim the whole page.
-     In-game they're already hidden by the body.in-game rules. */
-  .world-vignette,
-  .world-grain,
-  .world-scanlines,
-  .world-glitch {
-    display: none;
+  /* Homepage canvas is a backdrop only: never capture taps or vertical pans.
+     In-game the canvas keeps pointer events and touch-action:none for camera
+     and combat. */
+  body:not(.in-game) .arena-mount,
+  body:not(.in-game) .arena-canvas {
+    pointer-events: none;
+    touch-action: pan-y;
+  }
+
+  /* Dark scrim over the snowy arena so hero type, the $GULAG chip, and CTAs
+     stay crisp. Sits on the canvas layer, under the home chrome. */
+  body:not(.in-game) .arena-mount::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background:
+      radial-gradient(ellipse at 50% 36%, rgba(8, 4, 5, 0.22) 0%, rgba(8, 4, 5, 0.48) 58%, rgba(4, 2, 2, 0.7) 100%),
+      linear-gradient(180deg, rgba(4, 2, 2, 0.52) 0%, rgba(4, 2, 2, 0.18) 34%, rgba(4, 2, 2, 0.46) 100%);
   }
 
   .site-nav {
@@ -4051,12 +4058,14 @@ body.home-intro-active {
   }
 
   /* Flow, don't stack absolutely. The column wrapper joins the page flow so
-     the layout can grow past the viewport and scroll. */
+     the layout can grow past the viewport and scroll. Relative + z-index
+     keeps this in-flow chrome above the fixed arena background. */
   .home-screen {
-    position: static;
+    position: relative;
     inset: auto;
     height: auto;
     display: block;
+    z-index: 6;
     pointer-events: auto;
   }
   .hero-section,
@@ -4098,6 +4107,16 @@ body.home-intro-active {
     min-width: 110px;
     padding: 14px 10px;
     border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  }
+}
+
+/* Touch homepages (including landscape phones wider than 860px) must scroll
+   the document, never the background canvas. */
+@media (pointer: coarse) {
+  body:not(.in-game) .arena-mount,
+  body:not(.in-game) .arena-canvas {
+    pointer-events: none;
+    touch-action: pan-y;
   }
 }
 

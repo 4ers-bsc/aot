@@ -41,7 +41,7 @@ export const html = `
       <div class="tab-body hidden" data-pbody="holdings">
         <div class="section">YOUR HOLDINGS</div>
         <div class="holdings-card">
-          <div class="holdings-coin">GULAG</div>
+          <img class="holdings-coin" src="/gulag-coin-128.png" alt="$GULAG" width="56" height="56" />
           <div class="holdings-amount" id="holdingsAmount">&mdash;</div>
           <div class="holdings-token">$GULAG</div>
           <div class="holdings-wallet" id="holdingsWallet"></div>
