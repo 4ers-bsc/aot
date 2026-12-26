@@ -5097,6 +5097,28 @@ export function createArenaGame(options) {
   }
 
   // -- Resize ---------------------------------------------------------------
+  // Lobby / homepage camera. Landscape keeps the established fully-zoomed-out
+  // desktop framing. Portrait is width-limited by the orthographic frustum
+  // (left/right = ±FRUSTUM * aspect), so the same zoom crops the yard and
+  // Colosseum to a narrow slice. Zoom out just enough that a composed
+  // world-width stays in frame, without shrinking the arena into the void.
+  // Match zoom is untouched — startMatch() still opens at ZOOM_MIN.
+  const LOBBY_PORTRAIT_WORLD_WIDTH = 118;
+  const LOBBY_ZOOM_FLOOR = 0.12;
+  function lobbyZoomForAspect(a) {
+    if (!(a > 0) || a >= 1) return ZOOM_MIN;
+    const fitted = (2 * FRUSTUM * a) / LOBBY_PORTRAIT_WORLD_WIDTH;
+    return Math.max(LOBBY_ZOOM_FLOOR, Math.min(ZOOM_MIN, fitted));
+  }
+  function applyLobbyCamera() {
+    if (viewIsGame) return;
+    const next = lobbyZoomForAspect(aspect);
+    if (camera.zoom !== next) {
+      camera.zoom = next;
+      camera.updateProjectionMatrix();
+    }
+  }
+
   function onResize() {
     dim = size();
     aspect = dim.w / dim.h;
@@ -5104,6 +5126,7 @@ export function createArenaGame(options) {
     camera.top = FRUSTUM; camera.bottom = -FRUSTUM;
     camera.updateProjectionMatrix();
     renderer.setSize(dim.w, dim.h, false);
+    applyLobbyCamera();
   }
   const ro = new ResizeObserver(onResize);
   ro.observe(mount);
@@ -5506,7 +5529,10 @@ export function createArenaGame(options) {
       viewIsGame = view === "game";
       document.body.classList.toggle("in-game", viewIsGame);
       applyTheme(viewIsGame ? "game" : "lobby");
-      if (!viewIsGame) idleArena(); // returning to the lobby restores the showcase arena
+      if (!viewIsGame) {
+        idleArena(); // returning to the lobby restores the showcase arena
+        applyLobbyCamera();
+      }
       showTimer();
       showMatchNo();
       if (viewIsGame) { renderWeaponPanel(player.weapon); }
@@ -5999,6 +6025,7 @@ export function createArenaGame(options) {
       document.body.classList.remove("in-game");
       applyTheme("lobby");
       idleArena(); // restore the populated showcase arena behind the home page
+      applyLobbyCamera();
     },
     setPing(ms) {
       if (!pingEl) return;
