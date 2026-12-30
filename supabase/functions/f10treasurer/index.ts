@@ -32,6 +32,7 @@ import {
   getAssociatedTokenAddressSync,
 } from "npm:@solana/spl-token@0.4.9";
 import bs58 from "npm:bs58@5.0.0";
+import { Contract, JsonRpcProvider, Wallet, keccak256 } from "npm:ethers@6.13.4";
 
 // ---------------------------------------------------------------------------
 // Solana network (mainnet-beta). Kept in sync with src/network.js on the
@@ -265,10 +266,13 @@ async function processPayout(opts: {
     // ── Validate match state ─────────────────────────────────────────────────
     const { data: matchRow, error: matchErr } = await adminClient
       .from("matches")
-      .select("id, status, winner_user_id, payout_tx, payout_blockhash, entry_fee_tokens, winner_share_bps, token_address, chain_id, escrow_wallet")
+      .select("id, status, winner_user_id, payout_tx, payout_blockhash, payout_nonce, entry_fee_tokens, winner_share_bps, token_address, chain_id, escrow_wallet, chain")
       .eq("id", matchId).maybeSingle();
     if (matchErr || !matchRow) return reject("Match not found", 404);
     if (matchRow.status !== "finished") return reject("Match is not finished", 400);
+    if ((matchRow.chain ?? "solana") === "xlayer") {
+      return processXlayerPayout({ adminClient, matchId, serviceClaim, actorUserId: opts.actorUserId, userClient: opts.userClient, matchRow });
+    }
 
     // Resolve WHO we are paying. Winner path: the caller must BE the winner.
     // Reconciler: pay the match's recorded winner.
@@ -706,6 +710,285 @@ async function handleReconcile(req: Request, url: URL, adminClient: any): Promis
   return jsonResponse({ ok: true, processed: results.length, results });
 }
 
+// ---------------------------------------------------------------------------
+// X Layer payout. Same slot claim, escrow lock, and persist-BEFORE-broadcast
+// invariant as the Solana path. Double-pay protection is nonce-based: a
+// recorded hash is resent only when that nonce is still free (pending count).
+// ---------------------------------------------------------------------------
+const XL_TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+const XL_ERC20_ABI = [
+  "function transfer(address to, uint256 amount) returns (bool)",
+  "function decimals() view returns (uint8)",
+];
+const normEvm = (w?: string | null) => ((w ?? "").trim().split(":").pop() ?? "").trim().toLowerCase();
+const isEvmAddress = (a: string) => /^0x[0-9a-f]{40}$/.test(a);
+const isEvmTxHash = (h: string) => /^0x[0-9a-f]{64}$/.test(h);
+const topicToAddr = (t?: string) => (t ? "0x" + t.slice(-40).toLowerCase() : "");
+const receiptOk = (status: unknown) => status === 1 || status === 1n || status === "0x1";
+
+function xlayerNetwork() {
+  const net = (Deno.env.get("XLAYER_NETWORK") ?? "testnet").trim().toLowerCase();
+  const mainnet = net === "mainnet";
+  const chainId = Number(Deno.env.get("XLAYER_CHAIN_ID") ?? (mainnet ? 196 : 1952));
+  const rpcUrl = (Deno.env.get("XLAYER_RPC_URL") ?? "").trim()
+    || (mainnet ? "https://rpc.xlayer.tech" : "https://testrpc.xlayer.tech/terigon");
+  return { chainId, rpcUrl };
+}
+function loadXlayerWallet(raw: string): Wallet {
+  const s = raw.trim();
+  return new Wallet(s.startsWith("0x") ? s : "0x" + s);
+}
+function receiptHasDeposit(receipt: any, tokenAddr: string, sender: string, escrow: string, amount: bigint): boolean {
+  const logs = receipt?.logs ?? [];
+  return logs.some((log: any) =>
+    (log.address ?? "").toLowerCase() === tokenAddr &&
+    String(log.topics?.[0] ?? "").toLowerCase() === XL_TRANSFER_TOPIC &&
+    topicToAddr(log.topics?.[1]) === sender &&
+    topicToAddr(log.topics?.[2]) === escrow &&
+    BigInt(log.data ?? "0x0") === amount
+  );
+}
+
+async function processXlayerPayout(opts: {
+  adminClient: any;
+  matchId: string;
+  serviceClaim: boolean;
+  actorUserId?: string | null;
+  userClient?: any;
+  matchRow: any;
+}): Promise<PayoutOutcome> {
+  const { adminClient, matchId, serviceClaim, matchRow } = opts;
+  const reject = (message: string, status: number): PayoutOutcome => {
+    console.error(`[f10treasurer:xlayer] reject status=${status} match=${matchId} reason=${message}`);
+    return { status, body: { ok: false, error: message } };
+  };
+
+  let slotClaimed = false;
+  let broadcast = false;
+  let escrowLocked = false;
+  let escrowLockHolder = "";
+
+  try {
+    const winnerUserId = serviceClaim ? matchRow.winner_user_id : opts.actorUserId;
+    if (!serviceClaim && matchRow.winner_user_id !== opts.actorUserId) {
+      return reject("Only the winner may claim", 403);
+    }
+    if (!winnerUserId) return reject("Match has no winner to pay", 400);
+
+    const { data: players, error: playersErr } = await adminClient
+      .from("match_players").select("user_id, deposit_tx, deposit_wallet").eq("match_id", matchId);
+    if (playersErr || !players) return reject("Could not fetch match players", 500);
+    if (players.some((p: any) => !p.deposit_tx)) return reject("player(s) have not deposited", 400);
+
+    const walletByUser = new Map<string, string>(
+      players.map((p: any) => [p.user_id, normEvm(p.deposit_wallet)]),
+    );
+    let winnerAddr = walletByUser.get(winnerUserId) ?? "";
+    if (!isEvmAddress(winnerAddr)) {
+      const { data: profile } = await adminClient
+        .from("profiles").select("wallet_address").eq("user_id", winnerUserId).maybeSingle();
+      winnerAddr = normEvm(profile?.wallet_address);
+    }
+    if (!isEvmAddress(winnerAddr)) return reject("Winner payout wallet not found", 400);
+
+    const escrowKey = (Deno.env.get("XLAYER_ESCROW_PRIVATE_KEY") ?? "").trim();
+    const tokenAddr = normEvm(Deno.env.get("XLAYER_TOKEN"));
+    if (!escrowKey || !isEvmAddress(tokenAddr)) return reject("X Layer escrow configuration missing", 500);
+
+    let escrowWallet: Wallet;
+    try { escrowWallet = loadXlayerWallet(escrowKey); }
+    catch { return reject("X Layer escrow key is malformed", 500); }
+    const escrowAddr = escrowWallet.address.toLowerCase();
+
+    const net = xlayerNetwork();
+    const snapToken = normEvm(matchRow.token_address);
+    const snapEscrow = normEvm(matchRow.escrow_wallet);
+    if (snapToken && snapToken !== tokenAddr) return reject("Token changed since match entry — payout blocked", 409);
+    if (snapEscrow && snapEscrow !== escrowAddr) return reject("Escrow wallet changed since match entry — payout blocked", 409);
+    if (matchRow.chain_id != null && Number(matchRow.chain_id) !== net.chainId) {
+      return reject("X Layer network changed since match entry — payout blocked", 409);
+    }
+
+    const provider = new JsonRpcProvider(net.rpcUrl, net.chainId, { staticNetwork: true });
+    const liveChain = Number(await provider.send("eth_chainId", []));
+    if (liveChain !== net.chainId) return reject("X Layer RPC is not on the configured chain", 500);
+
+    const tokenRead = new Contract(tokenAddr, XL_ERC20_ABI, provider);
+    const decimals = Number(await tokenRead.decimals());
+    const { data: cfg } = await adminClient
+      .from("pvp_config").select("entry_fee_tokens, winner_share_bps").maybeSingle();
+    const entryFeeTokens = Number(matchRow.entry_fee_tokens) > 0 ? Number(matchRow.entry_fee_tokens)
+      : Number(cfg?.entry_fee_tokens) > 0 ? Number(cfg.entry_fee_tokens) : 10000;
+    const winnerShareBps = Number(matchRow.winner_share_bps) > 0 ? Number(matchRow.winner_share_bps)
+      : Number(cfg?.winner_share_bps) > 0 ? Number(cfg.winner_share_bps) : 9000;
+    const entryFeeRaw = BigInt(entryFeeTokens) * BigInt(10) ** BigInt(decimals);
+    const totalRaw = BigInt(players.length) * entryFeeRaw;
+    const winnerAmountRaw = (totalRaw * BigInt(winnerShareBps)) / BigInt(10000);
+
+    {
+      const { data: ledgerRow, error: ledgerLookupErr } = await adminClient
+        .from("payouts").select("payout_tx").eq("match_id", matchId).maybeSingle();
+      if (ledgerLookupErr) return reject("Could not check the payout ledger — try again shortly", 503);
+      if (ledgerRow?.payout_tx) {
+        return { status: 200, body: { ok: true, payout_tx: ledgerRow.payout_tx, winner_amount: winnerAmountRaw.toString(), num_players: players.length, decimals, confirmed: true } };
+      }
+    }
+
+    const recordedTx = String(matchRow.payout_tx ?? "").toLowerCase();
+    if (recordedTx && recordedTx !== "pending") {
+      if (!isEvmTxHash(recordedTx)) {
+        return reject(`Recorded payout ${recordedTx} is not an X Layer transaction — resolve manually`, 409);
+      }
+      let receipt: any;
+      try { receipt = await provider.getTransactionReceipt(recordedTx); }
+      catch { return reject(`Could not verify the recorded payout (${recordedTx}) on-chain right now. Try again shortly.`, 503); }
+      if (receipt && receiptOk(receipt.status)) {
+        await adminClient.from("payouts").upsert({
+          match_id: matchId, winner_user_id: winnerUserId, payout_tx: recordedTx,
+          amount_raw: winnerAmountRaw.toString(), decimals, num_players: players.length, chain: "xlayer",
+        }, { onConflict: "match_id" });
+        return { status: 200, body: { ok: true, payout_tx: recordedTx, winner_amount: winnerAmountRaw.toString(), num_players: players.length, decimals, confirmed: true } };
+      }
+      if (receipt && !receiptOk(receipt.status)) {
+        await adminClient.from("matches")
+          .update({ payout_tx: null, payout_nonce: null, payout_claimed_at: null })
+          .eq("id", matchId).eq("payout_tx", recordedTx);
+      } else {
+        // Not mined. Resend only if the recorded nonce is still free, including
+        // the mempool ("pending"). A spent nonce means the tx may still land.
+        let escrowNonce: number | null = null;
+        try { escrowNonce = await provider.getTransactionCount(escrowAddr, "pending"); }
+        catch { escrowNonce = null; }
+        const recordedNonce = matchRow.payout_nonce == null ? null : Number(matchRow.payout_nonce);
+        if (escrowNonce == null || recordedNonce == null || escrowNonce > recordedNonce) {
+          return reject(`A payout for this match is already in flight (${recordedTx}). Wait for it to confirm before retrying.`, 409);
+        }
+        await adminClient.from("matches")
+          .update({ payout_tx: null, payout_nonce: null, payout_claimed_at: null })
+          .eq("id", matchId).eq("payout_tx", recordedTx);
+      }
+    }
+
+    for (let i = 0; i < players.length; i++) {
+      const tx = String(players[i].deposit_tx).trim().toLowerCase();
+      if (!isEvmTxHash(tx)) return reject(`Deposit ${i + 1} is not an X Layer transaction hash`, 400);
+      let receipt: any;
+      try { receipt = await provider.getTransactionReceipt(tx); }
+      catch { return reject(`Could not verify deposit ${i + 1} on-chain right now`, 503); }
+      if (!receipt) return reject(`Deposit ${i + 1} not found on-chain`, 400);
+      if (!receiptOk(receipt.status)) return reject(`Deposit ${i + 1} failed on-chain`, 400);
+      const expectedSender = walletByUser.get(players[i].user_id) ?? "";
+      if (!isEvmAddress(expectedSender)) return reject(`Deposit ${i + 1}: depositing wallet was not recorded at join time`, 400);
+      if (!receiptHasDeposit(receipt, tokenAddr, expectedSender, escrowAddr, entryFeeRaw)) {
+        return reject(`Deposit ${i + 1} does not contain a valid $GULAG transfer from the player to escrow`, 400);
+      }
+    }
+
+    const { data: slotOk, error: slotErr } = serviceClaim
+      ? await adminClient.rpc("claim_payout_slot_service", { p_match_id: matchId })
+      : await opts.userClient.rpc("claim_payout_slot", { p_match_id: matchId });
+    if (slotErr) return reject("Could not reserve payout slot", 500);
+    if (!slotOk) return reject("Prize already claimed", 409);
+    slotClaimed = true;
+
+    escrowLockHolder = `${matchId}:${crypto.randomUUID()}`;
+    for (let attempt = 0; ; attempt++) {
+      const { data: got } = await adminClient.rpc("begin_escrow_payout", { p_holder: escrowLockHolder, p_ttl_seconds: 90 });
+      if (got === true) { escrowLocked = true; break; }
+      if (attempt >= 20) {
+        try {
+          await adminClient.from("matches")
+            .update({ payout_tx: null, payout_nonce: null, payout_claimed_at: null })
+            .eq("id", matchId).eq("payout_tx", "pending");
+        } catch (_) { /* best-effort */ }
+        slotClaimed = false;
+        return reject("Another payout is in progress — please retry in a moment", 503);
+      }
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+
+    const signer = escrowWallet.connect(provider);
+    const token = new Contract(tokenAddr, XL_ERC20_ABI, signer);
+    const txData = await token.transfer.populateTransaction(winnerAddr, winnerAmountRaw);
+    const populated = await signer.populateTransaction(txData);
+    const payoutNonce = Number(populated.nonce);
+    const signedRaw = await signer.signTransaction(populated);
+    const payoutSig = keccak256(signedRaw).toLowerCase();
+
+    let hashWritten = false;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      if (attempt > 0) await new Promise((r) => setTimeout(r, 1000 * attempt));
+      const { data: rows, error: writeErr } = await adminClient
+        .from("matches")
+        .update({ payout_tx: payoutSig, payout_nonce: payoutNonce })
+        .eq("id", matchId).eq("payout_tx", "pending")
+        .select("id");
+      if (!writeErr && rows && rows.length === 1) { hashWritten = true; break; }
+    }
+    if (!hashWritten) {
+      throw new Error("Could not record payout before sending — no transfer was broadcast; please retry");
+    }
+    slotClaimed = false;
+
+    await provider.broadcastTransaction(signedRaw);
+    broadcast = true;
+
+    if (escrowLocked) {
+      escrowLocked = false;
+      try { await adminClient.rpc("end_escrow_payout", { p_holder: escrowLockHolder }); }
+      catch (_) { /* best-effort */ }
+    }
+
+    const deadline = Date.now() + 90000;
+    let confirmed = false;
+    let reverted = false;
+    while (Date.now() < deadline) {
+      const receipt = await provider.getTransactionReceipt(payoutSig).catch(() => null);
+      if (receipt) {
+        if (!receiptOk(receipt.status)) { reverted = true; break; }
+        confirmed = true;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+    if (reverted) {
+      try {
+        await adminClient.from("matches")
+          .update({ payout_tx: null, payout_nonce: null, payout_claimed_at: null })
+          .eq("id", matchId).eq("payout_tx", payoutSig);
+      } catch (_) { /* best-effort */ }
+      return reject("Payout tx reverted on-chain: " + payoutSig, 502);
+    }
+
+    const { error: ledgerErr } = await adminClient.from("payouts").upsert({
+      match_id: matchId,
+      winner_user_id: winnerUserId,
+      payout_tx: payoutSig,
+      amount_raw: winnerAmountRaw.toString(),
+      decimals,
+      num_players: players.length,
+      chain: "xlayer",
+    }, { onConflict: "match_id" });
+    if (ledgerErr) console.error("xlayer payouts insert failed (non-fatal):", ledgerErr);
+
+    return { status: 200, body: { ok: true, payout_tx: payoutSig, winner_amount: winnerAmountRaw.toString(), num_players: players.length, decimals, confirmed } };
+  } catch (err) {
+    console.error("X Layer payout error:", err);
+    if (escrowLocked && escrowLockHolder) {
+      try { await adminClient.rpc("end_escrow_payout", { p_holder: escrowLockHolder }); }
+      catch (_) { /* best-effort */ }
+    }
+    if (slotClaimed && !broadcast && matchId) {
+      try {
+        await adminClient.from("matches")
+          .update({ payout_tx: null, payout_nonce: null, payout_claimed_at: null })
+          .eq("id", matchId).eq("payout_tx", "pending");
+      } catch (_) { /* best-effort */ }
+    }
+    return { status: 500, body: { ok: false, error: String(err) } };
+  }
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: corsHeaders });
@@ -736,6 +1019,8 @@ Deno.serve(async (req: Request) => {
         rpc_endpoints:  getRpcUrls().length,
         app_origin_set: !!appOrigin,
         reconciler_enabled: !!(Deno.env.get("RECONCILE_SECRET") ?? "").trim(),
+        xlayer_escrow_key_set: !!(Deno.env.get("XLAYER_ESCROW_PRIVATE_KEY") ?? "").trim(),
+        xlayer_token: ((Deno.env.get("XLAYER_TOKEN") ?? "").trim().split(":").pop() ?? "").trim().toLowerCase() || null,
       },
     });
   }

@@ -15,3 +15,6 @@ export const importSplToken = () => import("@solana/spl-token");
 // here (unobfuscated) so this import() literal stays code-splittable too.
 export const importBuffer = () => import("buffer");
 export const importDevtoolsDetector = () => import("devtools-detector");
+// ethers is only needed for the X Layer (EVM) payment path. Kept as a literal
+// import() here so the obfuscator cannot break Vite's code-split.
+export const importEthers = () => import("ethers");

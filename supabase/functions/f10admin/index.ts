@@ -47,6 +47,7 @@ import {
   getAssociatedTokenAddressSync,
 } from "npm:@solana/spl-token@0.4.9";
 import bs58 from "npm:bs58@5.0.0";
+import { Contract, JsonRpcProvider, Wallet, keccak256 } from "npm:ethers@6.13.4";
 
 const appOrigin = Deno.env.get("APP_ORIGIN");
 if (!appOrigin) {
@@ -247,11 +248,12 @@ async function lookupRecordedTx(
 async function payoutWinner(admin: any, matchId: string) {
   const { data: matchRow, error: matchErr } = await admin
     .from("matches")
-    .select("id, status, winner_user_id, payout_tx, payout_blockhash, entry_fee_tokens, winner_share_bps, token_address, chain_id, escrow_wallet")
+    .select("id, status, winner_user_id, payout_tx, payout_blockhash, payout_nonce, entry_fee_tokens, winner_share_bps, token_address, chain_id, escrow_wallet, chain")
     .eq("id", matchId).maybeSingle();
   if (matchErr || !matchRow) throw new Error("Match not found");
   if (matchRow.status !== "finished") throw new Error(`Match is '${matchRow.status}', not finished`);
   if (!matchRow.winner_user_id) throw new Error("Match has no winner");
+  if ((matchRow.chain ?? "solana") === "xlayer") return payoutXlayerWinner(admin, matchId, matchRow);
   // A real recorded hash is reconciled against the chain below, not blindly
   // rejected as "already paid" or blindly re-sent (mirrors f10treasurer).
   const winnerId = matchRow.winner_user_id as string;
@@ -518,6 +520,155 @@ async function payoutWinner(admin: any, matchId: string) {
   }
 }
 
+const XL_TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+const normEvmAdmin = (w?: string | null) => ((w ?? "").trim().split(":").pop() ?? "").trim().toLowerCase();
+const isEvmAddr = (a: string) => /^0x[0-9a-f]{40}$/.test(a);
+const xlReceiptOk = (status: unknown) => status === 1 || status === "0x1";
+function xlayerAdminNet() {
+  const mainnet = (Deno.env.get("XLAYER_NETWORK") ?? "testnet").trim().toLowerCase() === "mainnet";
+  return {
+    chainId: Number(Deno.env.get("XLAYER_CHAIN_ID") ?? (mainnet ? 196 : 1952)),
+    rpcUrl: (Deno.env.get("XLAYER_RPC_URL") ?? "").trim() || (mainnet ? "https://rpc.xlayer.tech" : "https://testrpc.xlayer.tech/terigon"),
+  };
+}
+function xlTopicAddr(t?: string) { return t ? "0x" + t.slice(-40).toLowerCase() : ""; }
+function xlReceiptHasTransfer(receipt: any, token: string, from: string, to: string, minAmount: bigint) {
+  return (receipt?.logs ?? []).some((log: any) =>
+    (log.address ?? "").toLowerCase() === token &&
+    String(log.topics?.[0] ?? "").toLowerCase() === XL_TRANSFER_TOPIC &&
+    xlTopicAddr(log.topics?.[1]) === from &&
+    xlTopicAddr(log.topics?.[2]) === to &&
+    BigInt(log.data ?? "0x0") >= minAmount
+  );
+}
+
+async function payoutXlayerWinner(admin: any, matchId: string, matchRow: any) {
+  const winnerId = matchRow.winner_user_id as string;
+  const { data: players, error: playersErr } = await admin
+    .from("match_players").select("user_id, deposit_tx, deposit_wallet").eq("match_id", matchId);
+  if (playersErr || !players?.length) throw new Error("Could not fetch match players");
+  if (players.some((p: any) => !p.deposit_tx)) throw new Error("player(s) have no recorded deposit");
+
+  const escrowKey = (Deno.env.get("XLAYER_ESCROW_PRIVATE_KEY") ?? "").trim();
+  const tokenAddr = normEvmAdmin(Deno.env.get("XLAYER_TOKEN"));
+  if (!escrowKey || !isEvmAddr(tokenAddr)) throw new Error("X Layer escrow configuration missing");
+  const wallet = new Wallet(escrowKey.startsWith("0x") ? escrowKey : "0x" + escrowKey);
+  const escrowAddr = wallet.address.toLowerCase();
+  const net = xlayerAdminNet();
+  if (matchRow.chain_id != null && Number(matchRow.chain_id) !== net.chainId) {
+    throw new Error("X Layer network changed since match entry — payout blocked");
+  }
+  if (matchRow.token_address && normEvmAdmin(matchRow.token_address) !== tokenAddr) {
+    throw new Error("Token changed since match entry — payout blocked");
+  }
+  if (matchRow.escrow_wallet && normEvmAdmin(matchRow.escrow_wallet) !== escrowAddr) {
+    throw new Error("Escrow wallet changed since match entry — payout blocked");
+  }
+
+  const winnerSeat = players.find((p: any) => p.user_id === winnerId);
+  const winnerAddr = normEvmAdmin(winnerSeat?.deposit_wallet);
+  if (!isEvmAddr(winnerAddr)) throw new Error("Winner payout wallet not found");
+
+  const provider = new JsonRpcProvider(net.rpcUrl, net.chainId, { staticNetwork: true });
+  const decimals = Number(await new Contract(tokenAddr, ["function decimals() view returns (uint8)"], provider).decimals());
+  const entryFeeTokens = Number(matchRow.entry_fee_tokens) > 0 ? Number(matchRow.entry_fee_tokens) : 10000;
+  const winnerShareBps = Number(matchRow.winner_share_bps) > 0 ? Number(matchRow.winner_share_bps) : 9000;
+  const entryFeeRaw = BigInt(entryFeeTokens) * 10n ** BigInt(decimals);
+  const winnerAmountRaw = (BigInt(players.length) * entryFeeRaw * BigInt(winnerShareBps)) / 10000n;
+
+  const { data: ledger } = await admin.from("payouts").select("payout_tx").eq("match_id", matchId).maybeSingle();
+  if (ledger?.payout_tx) {
+    return { payout_tx: ledger.payout_tx, winner_amount: winnerAmountRaw.toString(), num_players: players.length, decimals, confirmed: true };
+  }
+
+  const recorded = String(matchRow.payout_tx ?? "");
+  if (recorded && recorded !== "pending") {
+    const receipt = await provider.getTransactionReceipt(recorded.toLowerCase());
+    if (receipt && xlReceiptOk(receipt.status)) {
+      await admin.from("payouts").upsert({
+        match_id: matchId, winner_user_id: winnerId, payout_tx: recorded.toLowerCase(),
+        amount_raw: winnerAmountRaw.toString(), decimals, num_players: players.length, chain: "xlayer",
+      }, { onConflict: "match_id" });
+      return { payout_tx: recorded.toLowerCase(), winner_amount: winnerAmountRaw.toString(), num_players: players.length, decimals, confirmed: true };
+    }
+    if (receipt && !xlReceiptOk(receipt.status)) {
+      await admin.from("matches").update({ payout_tx: null, payout_nonce: null, payout_claimed_at: null })
+        .eq("id", matchId).eq("payout_tx", recorded);
+    } else {
+      const pendingNonce = await provider.getTransactionCount(escrowAddr, "pending");
+      const recordedNonce = matchRow.payout_nonce == null ? null : Number(matchRow.payout_nonce);
+      if (recordedNonce == null || pendingNonce > recordedNonce) {
+        throw new Error(`A payout for this match is already in flight (${recorded}). Wait for it to confirm before retrying.`);
+      }
+      await admin.from("matches").update({ payout_tx: null, payout_nonce: null, payout_claimed_at: null })
+        .eq("id", matchId).eq("payout_tx", recorded);
+    }
+  }
+
+  for (const p of players) {
+    const tx = String(p.deposit_tx).toLowerCase();
+    const receipt = await provider.getTransactionReceipt(tx);
+    if (!receipt || !xlReceiptOk(receipt.status)) throw new Error("A deposit is missing or failed on X Layer");
+    const sender = normEvmAdmin(p.deposit_wallet);
+    const paid = (receipt.logs ?? []).some((log: any) =>
+      (log.address ?? "").toLowerCase() === tokenAddr &&
+      String(log.topics?.[0] ?? "").toLowerCase() === XL_TRANSFER_TOPIC &&
+      xlTopicAddr(log.topics?.[1]) === sender &&
+      xlTopicAddr(log.topics?.[2]) === escrowAddr &&
+      BigInt(log.data ?? "0x0") === entryFeeRaw
+    );
+    if (!paid) throw new Error("A deposit does not contain a valid $GULAG transfer from the player to escrow");
+  }
+
+  const { data: slotOk, error: slotErr } = await admin.rpc("claim_payout_slot_service", { p_match_id: matchId });
+  if (slotErr || !slotOk) throw new Error("Could not reserve payout slot");
+
+  const holder = `${matchId}:${crypto.randomUUID()}`;
+  let locked = false;
+  let broadcast = false;
+  try {
+    for (let i = 0; i < 20; i++) {
+      const { data: got } = await admin.rpc("begin_escrow_payout", { p_holder: holder, p_ttl_seconds: 90 });
+      if (got === true) { locked = true; break; }
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+    if (!locked) throw new Error("Another payout is in progress — please retry in a moment");
+
+    const signer = wallet.connect(provider);
+    const token = new Contract(tokenAddr, ["function transfer(address to, uint256 amount) returns (bool)"], signer);
+    const populated = await signer.populateTransaction(await token.transfer.populateTransaction(winnerAddr, winnerAmountRaw));
+    const payoutNonce = Number(populated.nonce);
+    const signedRaw = await signer.signTransaction(populated);
+    const payoutSig = keccak256(signedRaw).toLowerCase();
+    const { data: rows, error: writeErr } = await admin.from("matches")
+      .update({ payout_tx: payoutSig, payout_nonce: payoutNonce })
+      .eq("id", matchId).eq("payout_tx", "pending").select("id");
+    if (writeErr || !rows || rows.length !== 1) {
+      throw new Error("Could not record payout before sending — no transfer was broadcast; please retry");
+    }
+    await provider.broadcastTransaction(signedRaw);
+    broadcast = true;
+    if (locked) {
+      locked = false;
+      try { await admin.rpc("end_escrow_payout", { p_holder: holder }); } catch (_) { /* TTL */ }
+    }
+    await admin.from("payouts").upsert({
+      match_id: matchId, winner_user_id: winnerId, payout_tx: payoutSig,
+      amount_raw: winnerAmountRaw.toString(), decimals, num_players: players.length, chain: "xlayer",
+    }, { onConflict: "match_id" });
+    return { payout_tx: payoutSig, winner_amount: winnerAmountRaw.toString(), num_players: players.length, decimals, confirmed: false };
+  } catch (err) {
+    if (locked) { try { await admin.rpc("end_escrow_payout", { p_holder: holder }); } catch (_) {} }
+    if (!broadcast) {
+      try {
+        await admin.from("matches").update({ payout_tx: null, payout_nonce: null, payout_claimed_at: null })
+          .eq("id", matchId).eq("payout_tx", "pending");
+      } catch (_) {}
+    }
+    throw err;
+  }
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: corsHeaders });
@@ -568,7 +719,11 @@ Deno.serve(async (req: Request) => {
 
     // ── Authorize: allowlisted admin only ────────────────────────────────────
     const adminIds = new Set(csv(Deno.env.get("ADMIN_USER_IDS")));
-    const adminWallets = new Set(csv(Deno.env.get("ADMIN_WALLETS")).map(norm));
+    const walletKey = (w: string) => {
+      const n = norm(w);
+      return n.startsWith("0x") || n.startsWith("0X") ? n.toLowerCase() : n;
+    };
+    const adminWallets = new Set(csv(Deno.env.get("ADMIN_WALLETS")).map(walletKey));
     if (adminIds.size === 0 && adminWallets.size === 0) {
       console.error("f10admin: no ADMIN_USER_IDS / ADMIN_WALLETS configured — refusing all access.");
       return fail("Admin dashboard is not configured.", 403);
@@ -581,7 +736,7 @@ Deno.serve(async (req: Request) => {
       // closed if the lookup is unavailable.
       const { data: loginWallets, error: lwErr } = await admin.rpc("login_wallets_of", { p_user_id: user.id });
       if (lwErr) console.error("f10admin: login_wallets_of unavailable (apply 20261224_review_fixes.sql)", lwErr);
-      if (!lwErr && Array.isArray(loginWallets) && loginWallets.some((w: string) => adminWallets.has(norm(w)))) isAdmin = true;
+      if (!lwErr && Array.isArray(loginWallets) && loginWallets.some((w: string) => adminWallets.has(walletKey(w)))) isAdmin = true;
     }
     if (!isAdmin) {
       console.error("f10admin: rejected non-admin", { user: user.id });
@@ -1042,12 +1197,17 @@ Deno.serve(async (req: Request) => {
           // paid.
           const matchId = String(body?.match_id ?? "");
           // Solana signatures are base58 and CASE-SENSITIVE — do NOT lowercase.
-          const tx = String(body?.payout_tx ?? "").trim();
+          let tx = String(body?.payout_tx ?? "").trim();
           const note = String(body?.note ?? "").trim();
           if (!matchId || !tx) return fail("match_id and payout_tx are required");
-          if (!new RegExp(`^${BASE58}{43,88}$`).test(tx)) return fail("payout_tx is not a valid transaction signature");
           const { data: m } = await admin
-            .from("matches").select("payout_tx, status, winner_user_id, max_players").eq("id", matchId).maybeSingle();
+            .from("matches").select("payout_tx, status, winner_user_id, max_players, chain").eq("id", matchId).maybeSingle();
+          if (m && (m.chain ?? "solana") === "xlayer") {
+            tx = tx.toLowerCase();
+            if (!/^0x[0-9a-f]{64}$/.test(tx)) return fail("payout_tx is not a valid X Layer transaction hash");
+          } else if (!new RegExp(`^${BASE58}{43,88}$`).test(tx)) {
+            return fail("payout_tx is not a valid transaction signature");
+          }
           if (!m) return fail("Match not found");
           if (m.payout_tx && m.payout_tx !== "pending") {
             return fail(`Match already has payout_tx ${m.payout_tx}`);
@@ -1060,6 +1220,28 @@ Deno.serve(async (req: Request) => {
           // signature actually moved that from escrow to the winner on-chain.
           // Reuses the same inline chain helpers as payoutWinner (above).
           try {
+            if ((m.chain ?? "solana") === "xlayer") {
+              const { data: seat } = await admin.from("match_players")
+                .select("deposit_wallet").eq("match_id", matchId).eq("user_id", m.winner_user_id).maybeSingle();
+              const winnerAddr = normEvmAdmin(seat?.deposit_wallet);
+              const escrowKey = (Deno.env.get("XLAYER_ESCROW_PRIVATE_KEY") ?? "").trim();
+              const tokenAddr = normEvmAdmin(Deno.env.get("XLAYER_TOKEN"));
+              if (!escrowKey || !isEvmAddr(tokenAddr) || !isEvmAddr(winnerAddr)) {
+                return fail("X Layer escrow or winner wallet is not configured");
+              }
+              const escrowAddr = new Wallet(escrowKey.startsWith("0x") ? escrowKey : "0x" + escrowKey).address.toLowerCase();
+              const net = xlayerAdminNet();
+              const provider = new JsonRpcProvider(net.rpcUrl, net.chainId, { staticNetwork: true });
+              const receipt = await provider.getTransactionReceipt(tx);
+              if (!receipt || !xlReceiptOk(receipt.status)) return fail("On-chain verification failed: X Layer payout not confirmed");
+              const { data: seats } = await admin.from("match_players").select("user_id").eq("match_id", matchId);
+              const numPlayers = seats?.length ?? 0;
+              const decimals = Number(await new Contract(tokenAddr, ["function decimals() view returns (uint8)"], provider).decimals());
+              const expectedRaw = (BigInt(numPlayers) * 10000n * 10n ** BigInt(decimals) * 9000n) / 10000n;
+              if (!xlReceiptHasTransfer(receipt, tokenAddr, escrowAddr, winnerAddr, expectedRaw)) {
+                return fail("On-chain verification failed: not a $GULAG transfer from the X Layer escrow to the winner");
+              }
+            } else {
             const { data: prof } = await admin
               .from("profiles").select("wallet_address").eq("user_id", m.winner_user_id).maybeSingle();
             const winnerAddr = norm(prof?.wallet_address);
@@ -1095,6 +1277,7 @@ Deno.serve(async (req: Request) => {
             const escrowDelta = ownerMintDelta(parsed.meta, escrowAddr, tokenAddr);
             if (winnerDelta < expectedRaw || escrowDelta > -expectedRaw) {
               return fail(`On-chain verification failed: not a $GULAG transfer from escrow to the winner for at least the expected payout (${expectedRaw})`);
+            }
             }
           } catch (err) {
             return fail(`On-chain verification failed: ${String(err?.message ?? err)}`);
@@ -1312,6 +1495,15 @@ Deno.serve(async (req: Request) => {
             app_origin_set: !!appOrigin,
             admin_user_ids: csv(Deno.env.get("ADMIN_USER_IDS")).length,
             admin_wallets: csv(Deno.env.get("ADMIN_WALLETS")).length,
+            xlayer: {
+              enabled: !!(Deno.env.get("XLAYER_TOKEN") && Deno.env.get("XLAYER_ESCROW_WALLET")),
+              network: (Deno.env.get("XLAYER_NETWORK") ?? "testnet").trim().toLowerCase(),
+              chain_id: Number(Deno.env.get("XLAYER_CHAIN_ID") ?? (((Deno.env.get("XLAYER_NETWORK") ?? "testnet").trim().toLowerCase() === "mainnet") ? 196 : 1952)),
+              token: ((Deno.env.get("XLAYER_TOKEN") ?? "").trim().split(":").pop() ?? "").trim().toLowerCase() || null,
+              escrow_wallet: ((Deno.env.get("XLAYER_ESCROW_WALLET") ?? "").trim().split(":").pop() ?? "").trim().toLowerCase() || null,
+              escrow_key_set: !!(Deno.env.get("XLAYER_ESCROW_PRIVATE_KEY") ?? "").trim(),
+              decimals: Number(Deno.env.get("XLAYER_GULAG_DECIMALS") ?? "18"),
+            },
           });
         }
 

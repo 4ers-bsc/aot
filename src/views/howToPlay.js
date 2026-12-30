@@ -28,7 +28,8 @@ export const html = `
         <div class="divider"></div>
         <div class="section">MODES</div>
         <div class="row"><span>Demo Match</span><span class="k">vs the computer</span></div>
-        <div class="row"><span>Play PvP</span><span class="k">2 / 5 players · free-for-all · 20 rooms each</span></div>
+        <div class="row"><span>Play PvP</span><span class="k">2 / 5 players · free-for-all · 20 rooms each, per chain</span></div>
+        <div class="row"><span>Chains</span><span class="k">Solana or X Layer · one chain per match · pots never mix</span></div>
         <div class="divider"></div>
         <div class="section">MATCH TIMER</div>
         <div class="row"><span>2 players</span><span class="k">5 minutes</span></div>

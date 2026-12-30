@@ -4,6 +4,7 @@
 // matches, admin, and maintenance so it never covers gameplay or those overlays.
 
 import { DEXSCREENER_URL, GULAG_TOKEN, gulagMintConfigured } from "./gulag-token.js";
+import { readSelectedChain, xlayerConfigured, xlayerDexUrl, XLAYER_TOKEN } from "./xlayer.js";
 
 const ROOT_ID = "gulagChart";
 const POLL_MS = 45_000;
@@ -105,9 +106,11 @@ async function getJson(url) {
 function pickDexScreenerPair(payload, mint) {
   const pairs = Array.isArray(payload?.pairs) ? payload.pairs : [];
   const sol = pairs.filter((pair) => {
-    if (String(pair?.chainId || "").toLowerCase() !== "solana") return false;
+    const want = readSelectedChain() === "xlayer" ? "xlayer" : "solana";
+    if (String(pair?.chainId || "").toLowerCase() !== want) return false;
     const base = String(pair?.baseToken?.address || "");
-    return !base || base === mint;
+    if (!base) return true;
+    return want === "xlayer" ? base.toLowerCase() === String(mint).toLowerCase() : base === mint;
   });
   sol.sort((a, b) => (finiteNumber(b?.liquidity?.usd) || 0) - (finiteNumber(a?.liquidity?.usd) || 0));
   return sol[0] || null;
@@ -128,9 +131,9 @@ async function fetchLiveStats(mint) {
   const encoded = encodeURIComponent(mint);
   const [dex, jup, geckoPools, rug] = await Promise.all([
     getJson(`https://api.dexscreener.com/latest/dex/tokens/${encoded}`),
-    getJson(`https://lite-api.jup.ag/tokens/v2/search?query=${encoded}`),
-    getJson(`https://api.geckoterminal.com/api/v2/networks/solana/tokens/${encoded}/pools`),
-    getJson(`https://api.rugcheck.xyz/v1/tokens/${encoded}/report`),
+    readSelectedChain() === "xlayer" ? Promise.resolve(null) : getJson(`https://lite-api.jup.ag/tokens/v2/search?query=${encoded}`),
+    getJson(`https://api.geckoterminal.com/api/v2/networks/${readSelectedChain() === "xlayer" ? "x-layer" : "solana"}/tokens/${encoded}/pools`),
+    readSelectedChain() === "xlayer" ? Promise.resolve(null) : getJson(`https://api.rugcheck.xyz/v1/tokens/${encoded}/report`),
   ]);
 
   const pair = pickDexScreenerPair(dex, mint);
@@ -174,8 +177,10 @@ function metricRow(label) {
 export function initGulagChart() {
   if (document.getElementById(ROOT_ID)) return;
 
-  const mintReady = gulagMintConfigured();
-  const pageUrl = DEXSCREENER_URL;
+  const xlayer = readSelectedChain() === "xlayer";
+  const mintReady = xlayer ? xlayerConfigured() : gulagMintConfigured();
+  const pageUrl = xlayer ? xlayerDexUrl() : DEXSCREENER_URL;
+  const mint = xlayer ? XLAYER_TOKEN : GULAG_TOKEN;
 
   const root = document.createElement("aside");
   root.id = ROOT_ID;
@@ -235,7 +240,7 @@ export function initGulagChart() {
     if (!mintReady || inflight || !widgetVisible(root)) return;
     inflight = true;
     try {
-      const next = await fetchLiveStats(GULAG_TOKEN);
+      const next = await fetchLiveStats(mint);
       lastOk = {
         marketCap: next.marketCap ?? lastOk.marketCap,
         price: next.price ?? lastOk.price,

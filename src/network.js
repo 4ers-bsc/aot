@@ -32,7 +32,17 @@ export const RPC_URL =
 // Solscan explorer links for the selected cluster. Base58 signatures and
 // addresses are CASE-SENSITIVE — never lowercase them. A stored value may carry
 // a CAIP-style "solana:" prefix; strip only that leading segment.
-export const txExplorerUrl = (sig) =>
-  `${NETWORK.explorerBase}/tx/${encodeURIComponent(String(sig).split(":").pop())}`;
+export const txExplorerUrl = (sig) => {
+  const raw = String(sig ?? "").split(":").pop() ?? "";
+  // X Layer hashes are 0x + 64 hex. Solana signatures stay on Solscan.
+  if (/^0x[0-9a-fA-F]{64}$/.test(raw)) {
+    const testnet = String(import.meta.env?.VITE_XLAYER_NETWORK || "testnet").toLowerCase() !== "mainnet";
+    const base = testnet
+      ? "https://www.okx.com/web3/explorer/xlayer-test"
+      : "https://www.okx.com/web3/explorer/xlayer";
+    return `${base}/tx/${encodeURIComponent(raw)}`;
+  }
+  return `${NETWORK.explorerBase}/tx/${encodeURIComponent(raw)}`;
+};
 export const addrExplorerUrl = (addr) =>
   `${NETWORK.explorerBase}/account/${encodeURIComponent(String(addr).split(":").pop())}`;

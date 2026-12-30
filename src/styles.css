@@ -324,6 +324,26 @@ textarea:focus {
   backdrop-filter: blur(8px);
 }
 
+.chain-picker {
+  display: inline-flex;
+  border: 1px solid rgba(140, 28, 36, 0.7);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.chain-picker button {
+  padding: 7px 8px;
+  background: rgba(18, 4, 6, 0.82);
+  color: #c4b8b4;
+  font-family: var(--font-head);
+  font-size: 0.62rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  border: 0;
+  cursor: pointer;
+}
+.chain-picker button.active { color: #f2d6d4; background: rgba(90, 12, 18, 0.55); }
+.chain-picker button:disabled { opacity: 0.45; cursor: not-allowed; }
+
 .nav-connect-btn {
   padding: 7px 14px;
   border-radius: 4px;

@@ -18,6 +18,9 @@
 // (SPL mint, base58), and optionally RPC_URL(_2, _3).
 // Verifying a deposit only needs the escrow's PUBLIC address — the private
 // key stays with f10treasurer, the only function that signs payouts.
+//
+// X Layer (optional second chain) stays disabled until XLAYER_TOKEN and
+// XLAYER_ESCROW_WALLET are set. See XLAYER_* secrets below.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { PublicKey } from "npm:@solana/web3.js@1.95.4";
@@ -48,6 +51,55 @@ const BASE58 = "[1-9A-HJ-NP-Za-km-z]";
 const isAddress = (a: string) => new RegExp(`^${BASE58}{32,44}$`).test(a);
 // Transaction signatures (64 bytes) encode to 86–88 base58 chars.
 const isTxSig = (h: string) => new RegExp(`^${BASE58}{43,88}$`).test(h);
+
+// --- X Layer (EVM) helpers. Addresses and tx hashes are case-insensitive. ---
+const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+const normEvm = (w?: string | null) =>
+  ((w ?? "").trim().split(":").pop() ?? "").trim().toLowerCase();
+const isEvmAddress = (a: string) => /^0x[0-9a-f]{40}$/.test(a);
+const isEvmTxHash = (h: string) => /^0x[0-9a-f]{64}$/.test(h);
+const topicToAddr = (t?: string) => (t ? "0x" + t.slice(-40).toLowerCase() : "");
+const receiptOk = (status: unknown) => status === 1 || status === "0x1" || status === "0x01";
+
+function xlayerNetwork() {
+  const net = (Deno.env.get("XLAYER_NETWORK") ?? "testnet").trim().toLowerCase();
+  const mainnet = net === "mainnet";
+  const chainId = Number(Deno.env.get("XLAYER_CHAIN_ID") ?? (mainnet ? 196 : 1952));
+  const rpcUrl = (Deno.env.get("XLAYER_RPC_URL") ?? "").trim()
+    || (mainnet ? "https://rpc.xlayer.tech" : "https://testrpc.xlayer.tech/terigon");
+  return { name: mainnet ? "X Layer" : "X Layer Testnet", chainId, rpcUrl, mainnet };
+}
+function xlayerConfigured() {
+  return isEvmAddress(normEvm(Deno.env.get("XLAYER_TOKEN")))
+    && isEvmAddress(normEvm(Deno.env.get("XLAYER_ESCROW_WALLET")));
+}
+function xlayerRpcUrls() {
+  const urls = [
+    Deno.env.get("XLAYER_RPC_URL"),
+    Deno.env.get("XLAYER_RPC_URL_2"),
+    Deno.env.get("XLAYER_RPC_URL_3"),
+  ].map((u) => u?.trim()).filter((u): u is string => !!u);
+  const unique = [...new Set(urls)];
+  return unique.length ? unique : [xlayerNetwork().rpcUrl];
+}
+async function xlayerRpc(method: string, params: unknown[]): Promise<any> {
+  const urls = xlayerRpcUrls();
+  let lastErr: unknown;
+  for (const url of urls) {
+    try { return await rpcCall(url, method, params); }
+    catch (err) { lastErr = err; }
+  }
+  throw lastErr;
+}
+function receiptHasDeposit(receipt: any, tokenAddr: string, sender: string, escrow: string, amount: bigint): boolean {
+  return (receipt?.logs ?? []).some((log: any) =>
+    (log.address ?? "").toLowerCase() === tokenAddr &&
+    (log.topics?.[0] ?? "").toLowerCase() === TRANSFER_TOPIC &&
+    topicToAddr(log.topics?.[1]) === sender &&
+    topicToAddr(log.topics?.[2]) === escrow &&
+    BigInt(log.data ?? "0x0") === amount
+  );
+}
 
 // ---------------------------------------------------------------------------
 // RPC endpoint pool — spread load across up to 3 keys (RPC_URL, RPC_URL_2,
@@ -252,6 +304,10 @@ Deno.serve(async (req: Request) => {
         token:         normAddr(Deno.env.get("GULAG_TOKEN") ?? Deno.env.get("FIGHT10_TOKEN")) || null,
         rpc_endpoints: getRpcUrls().length,
         app_origin_set: !!appOrigin,
+        xlayer_enabled: xlayerConfigured(),
+        xlayer_token: normEvm(Deno.env.get("XLAYER_TOKEN")) || null,
+        xlayer_escrow: normEvm(Deno.env.get("XLAYER_ESCROW_WALLET")) || null,
+        xlayer_chain_id: xlayerNetwork().chainId,
       },
     });
   }
@@ -323,16 +379,26 @@ Deno.serve(async (req: Request) => {
 
     const body = await req.json().catch(() => null);
     const maxPlayers    = Number(body?.max_players);
+    const chain         = String(body?.chain ?? "solana").trim().toLowerCase() || "solana";
     // Solana signatures are base58 and CASE-SENSITIVE — do NOT lowercase. The DB
     // keys the consumed-deposit ledger on the exact signature string.
-    const depositTx     = String(body?.deposit_tx ?? "").trim();
+    // X Layer hashes are lowercased before verification and storage.
+    let depositTx       = String(body?.deposit_tx ?? "").trim();
     const depositWallet = String(body?.deposit_wallet ?? "").trim();
     const displayName   = body?.display_name ?? null;
 
     if (![2, 5].includes(maxPlayers)) return fail("max_players must be 2 or 5");
+    if (chain !== "solana" && chain !== "xlayer") return fail("chain must be solana or xlayer");
     if (!depositTx)     return fail("deposit_tx is required");
-    if (!isTxSig(depositTx)) return fail("deposit_tx is not a valid transaction signature");
     if (!depositWallet) return fail("deposit_wallet is required");
+
+    if (chain === "xlayer") {
+      return await joinXLayer({
+        adminClient, userId: user.id, maxPlayers, depositTx, depositWallet, displayName,
+      });
+    }
+
+    if (!isTxSig(depositTx)) return fail("deposit_tx is not a valid transaction signature");
 
     // ── Escrow / token config ────────────────────────────────────────────────
     // Only the escrow's PUBLIC address is needed to verify a deposit landed in
@@ -412,6 +478,7 @@ Deno.serve(async (req: Request) => {
       p_token_address:  tokenAddr,
       p_chain_id:       NETWORK.chainId,
       p_escrow_wallet:  escrowAddr,
+      p_chain:          "solana",
     });
     if (joinErr) {
       console.error("join_pvp_match RPC failed", joinErr);
@@ -425,3 +492,79 @@ Deno.serve(async (req: Request) => {
     return jsonResponse({ ok: false, error: String(err) }, 500);
   }
 });
+
+// X Layer deposit verification: mined receipt, successful status, and an
+// ERC-20 Transfer of the exact entry fee from the player's wallet to escrow,
+// emitted by the configured token contract. Disabled until token + escrow
+// addresses are set.
+async function joinXLayer(opts: {
+  adminClient: any;
+  userId: string;
+  maxPlayers: number;
+  depositTx: string;
+  depositWallet: string;
+  displayName: string | null;
+}): Promise<Response> {
+  if (!xlayerConfigured()) return fail("X Layer payments are not configured yet.");
+
+  const depositTx = opts.depositTx.trim().toLowerCase();
+  if (!isEvmTxHash(depositTx)) return fail("deposit_tx is not a valid transaction hash");
+
+  const escrowAddr = normEvm(Deno.env.get("XLAYER_ESCROW_WALLET"));
+  const tokenAddr  = normEvm(Deno.env.get("XLAYER_TOKEN"));
+  const expectedSender = normEvm(opts.depositWallet);
+  if (!isEvmAddress(expectedSender)) return fail("deposit_wallet is invalid");
+
+  const net = xlayerNetwork();
+  const liveChain = await xlayerRpc("eth_chainId", []);
+  if (Number(liveChain) !== net.chainId) {
+    return fail("X Layer RPC is not on the configured chain");
+  }
+
+  const decimalsHex = await xlayerRpc("eth_call", [{ to: tokenAddr, data: "0x313ce567" }, "latest"]);
+  if (!decimalsHex || decimalsHex === "0x") return fail("X Layer token contract not found");
+  const decimals = Number(BigInt(decimalsHex));
+  const fallbackDecimals = Number(Deno.env.get("XLAYER_GULAG_DECIMALS") ?? "18");
+  const useDecimals = Number.isInteger(decimals) && decimals >= 0 ? decimals : fallbackDecimals;
+
+  const { data: cfg } = await opts.adminClient
+    .from("pvp_config").select("entry_fee_tokens").maybeSingle();
+  const entryFeeTokens = Number(cfg?.entry_fee_tokens) > 0 ? Number(cfg.entry_fee_tokens) : 10000;
+  const entryFeeRaw = BigInt(entryFeeTokens) * BigInt(10) ** BigInt(useDecimals);
+
+  const receipt = await xlayerRpc("eth_getTransactionReceipt", [depositTx]);
+  if (!receipt) return fail("Deposit not found on-chain — try again in a moment");
+  if (!receiptOk(receipt.status)) return fail("Deposit failed on-chain");
+
+  if (receipt.blockHash) {
+    const block = await xlayerRpc("eth_getBlockByHash", [receipt.blockHash, false]);
+    const ts = block?.timestamp != null ? Number(block.timestamp) : null;
+    if (ts != null && Date.now() / 1000 - ts > MAX_DEPOSIT_AGE_SEC) {
+      return fail("This deposit is too old to use for a match entry. Contact support if you paid and were not seated.");
+    }
+  }
+
+  if (!receiptHasDeposit(receipt, tokenAddr, expectedSender, escrowAddr, entryFeeRaw)) {
+    console.error("X Layer join deposit verification failed", JSON.stringify({
+      user: opts.userId, expectedSender, escrowAddr, tokenAddr, entryFee: entryFeeRaw.toString(),
+    }));
+    return fail("Deposit does not contain a valid $GULAG transfer from your wallet to escrow");
+  }
+
+  const { data: joinResult, error: joinErr } = await opts.adminClient.rpc("join_pvp_match", {
+    p_user_id:        opts.userId,
+    p_max_players:    opts.maxPlayers,
+    p_deposit_tx:     depositTx,
+    p_display_name:   opts.displayName,
+    p_deposit_wallet: opts.depositWallet,
+    p_token_address:  tokenAddr,
+    p_chain_id:       net.chainId,
+    p_escrow_wallet:  escrowAddr,
+    p_chain:          "xlayer",
+  });
+  if (joinErr) {
+    console.error("join_pvp_match RPC failed", joinErr);
+    return fail(joinErr.message || "Could not join match");
+  }
+  return jsonResponse({ ok: true, ...(joinResult as Record<string, unknown>) });
+}

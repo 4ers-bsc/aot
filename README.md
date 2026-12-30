@@ -1,8 +1,12 @@
 # THE GULAG — last one standing
 
-Skill-based PvP arena on **Solana**. Players stake 10,000 $GULAG (an SPL
-token) to enter; the last fighter alive takes 90% of the pot, paid from escrow
-and verified on-chain end to end.
+Skill-based PvP arena on **Solana** and **OKX X Layer**. Players stake 10,000
+$GULAG to enter; the last fighter alive takes 90% of the pot, paid from escrow
+and verified on-chain end to end. A player picks one chain, and each match is
+seated on that chain only — a pot never mixes Solana and X Layer tokens.
+
+Solana stays the default and keeps working exactly as before. X Layer stays
+disabled until its token and escrow addresses are set.
 
 ## Network: Solana (mainnet-beta)
 
@@ -35,6 +39,14 @@ network" prompt — the cluster follows the RPC endpoint the app uses.
 | `VITE_BUY_GULAG_URL` | "Buy $GULAG" link (e.g. a Jupiter/Raydium swap URL) | token's Solscan page |
 | `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` | Supabase project | — |
 | `VITE_GAME_SERVER_URL` | Authoritative Cloudflare match-room WebSocket origin. Production PvP uses this path. Unset = legacy Supabase Realtime PvP fallback | unset |
+| `VITE_XLAYER_NETWORK` | `testnet` or `mainnet`. Testnet is the default until go-live | `testnet` |
+| `VITE_XLAYER_CHAIN_ID` | Override the X Layer chain id | `1952` testnet / `196` mainnet |
+| `VITE_XLAYER_RPC_URL` | Override the public X Layer RPC | official public RPC for the selected network |
+| `VITE_XLAYER_TOKEN` | X Layer $GULAG ERC-20 address. Placeholder keeps X Layer disabled | placeholder |
+| `VITE_XLAYER_ESCROW_WALLET` | X Layer escrow public address | placeholder |
+| `VITE_XLAYER_DECIMALS` | Seed decimals; the client reads `decimals()` on-chain | `18` |
+| `VITE_XLAYER_BUY_GULAG_URL` | Buy link for the X Layer token | token explorer page |
+| `VITE_XLAYER_DEXSCREENER_URL` | Chart link for the X Layer token | DexScreener token page |
 
 PvP lobbies are **2-player** and **5-player** only, with **20 rooms per mode**.
 
@@ -49,6 +61,13 @@ PvP lobbies are **2-player** and **5-player** only, with **20 rooms per mode**.
 | `GULAG_DECIMALS` | `f10admin` | Dashboard display decimals (on-chain paths read the mint's decimals live) |
 | `APP_ORIGIN` | all three | Locks CORS to the game origin |
 | `ADMIN_USER_IDS` / `ADMIN_WALLETS` | `f10admin` | Ops dashboard allowlist |
+| `XLAYER_NETWORK` | all three | `testnet` or `mainnet` (default `testnet`) |
+| `XLAYER_CHAIN_ID` | all three | Optional chain-id override |
+| `XLAYER_RPC_URL` / `_2` / `_3` | all three | Optional X Layer RPC pool |
+| `XLAYER_TOKEN` | all three | X Layer ERC-20 address. Unset = X Layer joins refused |
+| `XLAYER_ESCROW_WALLET` | `f10join` | X Layer escrow public address |
+| `XLAYER_ESCROW_PRIVATE_KEY` | `f10treasurer`, `f10admin` | X Layer escrow signer (hex). Needs OKB for gas |
+| `XLAYER_GULAG_DECIMALS` | `f10admin` | Dashboard fallback decimals (default 18) |
 
 > **Renamed from FIGHT10.** The pre-rebrand names still work as fallbacks, so an
 > existing deployment keeps running until you migrate: `VITE_FIGHT10_TOKEN` /
@@ -157,8 +176,8 @@ npm run build
 ```
 
 Database: apply `supabase/migrations/*.sql` in order (or `supabase/fresh_setup.sql`
-on a fresh project). Auth uses Supabase **Sign in with Web3 (Solana / SIWS)** —
-enable the Web3 provider (Solana) in the Supabase dashboard. The home chat +
+on a fresh project). Auth uses Supabase **Sign in with Web3**. Enable the Solana provider for the
+existing path, and the Ethereum provider before opening X Layer (SIWE). The home chat +
 running vote use **Realtime Postgres Changes**: the `20260817_home_chat`
 migration adds `chat_messages` and `chat_poll` to the `supabase_realtime`
 publication, so no dashboard toggle is needed.

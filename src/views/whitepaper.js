@@ -27,7 +27,9 @@ export const html = `
 
         <div class="wp-section">02 · Custody &amp; escrow</div>
         <p class="wp-text">
-          Payments are transferred on-chain into an escrow wallet.
+          Payments are transferred on-chain into an escrow wallet on the chain
+          the player selected. A match is seated on Solana or on X Layer, never
+          both, so a pot cannot mix the two tokens.
           The escrow signer is held only by a privileged server process; it is never
           exposed to the browser. Payouts are the only outflow, and they are gated by
           a verified, finished match with a single confirmed winner.

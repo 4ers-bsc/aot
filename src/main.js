@@ -17,6 +17,15 @@ import { APPEARANCE_PRESETS, SKIN_IDS, normalizeSkin } from "./appearance.js";
 import { createRoomClient, gameServerUrl } from "./net/roomClient.js";
 import { GULAG_TOKEN, DEXSCREENER_URL } from "./gulag-token.js";
 import { initGulagChart } from "./gulag-chart.js";
+import {
+  XLAYER, XLAYER_TOKEN, XLAYER_DECIMALS, xlayerConfigured, readSelectedChain, saveSelectedChain,
+  connectEvmWallet, getEvmProvider, readXlayerBalance, depositXlayer, xlayerBuyUrl, xlayerDexUrl,
+  listEvmProviders, setEvmProvider, startEip6963,
+} from "./xlayer.js";
+
+let payChain = readSelectedChain();
+function isXLayer() { return payChain === "xlayer"; }
+function activeDecimals() { return isXLayer() ? XLAYER_DECIMALS : GULAG_DECIMALS; }
 
 mountViews();
 initHomeAnimations();
@@ -166,7 +175,9 @@ async function getTokenProgramId() {
 // lowercase them. Supabase may store a CAIP "solana:" prefix; strip only that
 // leading segment and trim.
 function normWallet(w) {
-  return (w ?? "").trim().split(":").pop().trim();
+  const bare = (w ?? "").trim().split(":").pop().trim();
+  // X Layer / EVM addresses are case-insensitive. Solana base58 stays exact.
+  return /^0x[0-9a-fA-F]{40}$/.test(bare) ? bare.toLowerCase() : bare;
 }
 
 const els = {
@@ -918,6 +929,40 @@ function selectProfileTab(tab) {
   if (tab === "appearance") updateAppearancePreview();
 }
 
+function bindChainPicker() {
+  startEip6963();
+  const root = document.getElementById("chainPicker");
+  if (!root) return;
+  const sync = () => {
+    root.querySelectorAll("[data-chain]").forEach((btn) => {
+      const chain = btn.getAttribute("data-chain");
+      const disabled = chain === "xlayer" && !xlayerConfigured();
+      btn.classList.toggle("active", chain === payChain);
+      btn.disabled = disabled;
+      btn.title = disabled ? "X Layer opens after the token and escrow addresses are set" : "";
+    });
+  };
+  root.addEventListener("click", async (event) => {
+    const btn = event.target.closest("[data-chain]");
+    if (!btn || btn.disabled) return;
+    const next = btn.getAttribute("data-chain") === "xlayer" ? "xlayer" : "solana";
+    if (next === payChain) return;
+    payChain = next;
+    saveSelectedChain(payChain);
+    sync();
+    window.dispatchEvent(new CustomEvent("gulag:chain", { detail: payChain }));
+    if (state.user) {
+      await signOut();
+      setStatus(payChain === "xlayer" ? "Switched to X Layer — connect an EVM wallet." : "Switched to Solana — connect a Solana wallet.");
+    }
+  });
+  // If several injected wallets announced themselves, remember the first until
+  // the player picks one. A single provider needs no extra prompt.
+  const providers = listEvmProviders();
+  if (providers[0]) setEvmProvider(providers[0].provider);
+  sync();
+}
+
 async function init() {
   const fillEl    = document.getElementById("loadingBarFill");
   const statusEl  = document.getElementById("loadingStatus");
@@ -938,6 +983,7 @@ async function init() {
     startOnlinePresence();
     return;
   }
+  bindChainPicker();
   loadMatchConfig(); // fire-and-forget; ready well before any match starts
   loadPvpConfig();   // fire-and-forget; entry fee + winner share for the UI/deposit
   resolveTokenDecimals().catch(() => {}); // fire-and-forget; corrects token decimals from the mint (self-heals a wrong seed/env)
@@ -1023,6 +1069,16 @@ function openPhantomInAppBrowser() {
 // isn't connected yet. Reads the already-exposed publicKey — never pops a
 // prompt (the connect prompt happens in signIn()).
 async function getWalletAddress(wallet = getSolanaWallet()) {
+  if (isXLayer()) {
+    try {
+      const provider = getEvmProvider();
+      if (!provider) return null;
+      const accounts = await provider.request({ method: "eth_accounts" });
+      return accounts?.[0] ? String(accounts[0]).toLowerCase() : null;
+    } catch (_) {
+      return null;
+    }
+  }
   if (!wallet) return null;
   try {
     return wallet.publicKey ? wallet.publicKey.toBase58() : null;
@@ -1044,6 +1100,22 @@ async function getDisplayWalletAddress() {
 }
 
 async function signIn() {
+  if (isXLayer()) {
+    if (!xlayerConfigured()) {
+      setStatus("X Layer payments are not configured yet.");
+      return;
+    }
+    try {
+      setStatus("Approve the signature in your wallet…");
+      const { provider } = await connectEvmWallet();
+      const { error } = await supabase.auth.signInWithWeb3({ chain: "ethereum", statement: SIGN_IN_STATEMENT, wallet: provider });
+      if (error) throw error;
+    } catch (error) {
+      console.error("[signIn xlayer]", error);
+      setStatus(error.message || "Wallet sign-in failed.");
+    }
+    return;
+  }
   const wallet = getSolanaWallet();
   if (!wallet) {
     // Mobile browser: no extension can be injected, so bounce into Phantom's
@@ -1092,7 +1164,7 @@ async function handleSession(session) {
     await teardownMatch();
     game.clearAll();
     showLobby();
-    setStatus("Connect a Solana wallet to begin.");
+    setStatus(isXLayer() ? "Connect an X Layer wallet to begin." : "Connect a Solana wallet to begin.");
     return;
   }
 
@@ -1597,14 +1669,17 @@ async function startPvp() {
   // confirmed) deposit skips the check, and an unreadable balance falls
   // through to the authoritative re-check inside depositEntryFee — this gate
   // must never block a legitimate join on an RPC hiccup.
-  if (!state.pendingDepositTx && !GULAG_TOKEN.startsWith("<")) {
+  if (!state.pendingDepositTx && !(isXLayer() ? !xlayerConfigured() : GULAG_TOKEN.startsWith("<"))) {
     const addr = await getWalletAddress();
     if (addr) {
       try {
         setStatus("Checking $GULAG balance…");
         const raw = await getGulagBalance(addr);
-        if (raw < ENTRY_FEE_RAW) {
-          const have = tokensFromRaw(raw, GULAG_DECIMALS);
+        const feeRaw = isXLayer()
+          ? BigInt(ENTRY_FEE) * BigInt(10) ** BigInt(XLAYER_DECIMALS)
+          : ENTRY_FEE_RAW;
+        if (raw < feeRaw) {
+          const have = tokensFromRaw(raw, activeDecimals());
           setStatus(`Insufficient $GULAG — need ${ENTRY_FEE.toLocaleString()}, have ${have.toFixed(0)}.`);
           showBuyGulag(have);
           return;
@@ -1638,7 +1713,7 @@ function showBuyGulag(haveTokens = null) {
       : "";
   }
   const link = document.getElementById("buyGulagLink");
-  if (link) link.href = BUY_GULAG_URL;
+  if (link) link.href = isXLayer() ? xlayerBuyUrl() : BUY_GULAG_URL;
   document.getElementById("buyGulagOverlay")?.classList.add("show");
 }
 
@@ -1728,9 +1803,36 @@ async function loadStatsBoard(tab) {
 // Holdings tab — balances live on-chain, so rank client-side: one SPL token
 // balance read per wallet, all in parallel against the RPC connection.
 async function loadHoldingsBoard() {
-  if (GULAG_TOKEN.startsWith("<")) return { empty: '<div class="lb-empty">Holder rankings go live at token launch.</div>' };
+  if (isXLayer()) {
+    if (!xlayerConfigured()) return { empty: '<div class="lb-empty">X Layer holder rankings go live when the token is configured.</div>' };
+  } else if (GULAG_TOKEN.startsWith("<")) {
+    return { empty: '<div class="lb-empty">Holder rankings go live at token launch.</div>' };
+  }
   const { data, error } = await supabase.rpc("get_holdings_wallets", { p_limit: 100 });
   if (error || !Array.isArray(data)) throw error ?? new Error("bad get_holdings_wallets response");
+  if (isXLayer()) {
+    const holders = data
+      .map((r) => ({ ...r, addr: normWallet(r.wallet_address) }))
+      .filter((r) => /^0x[0-9a-f]{40}$/.test(r.addr));
+    if (!holders.length) return { empty: '<div class="lb-empty">No X Layer holders ranked yet.</div>' };
+    const entries = await Promise.all(holders.map(async (r) => {
+      try { return { r, balance: await readXlayerBalance(r.addr) }; }
+      catch { return { r, balance: 0n }; }
+    }));
+    const ranked = entries.filter((e) => e.balance > 0n)
+      .sort((a, b) => (b.balance > a.balance ? 1 : b.balance < a.balance ? -1 : 0))
+      .slice(0, 20);
+    if (!ranked.length) return { empty: '<div class="lb-empty">No holders ranked yet — grab some $GULAG to top this board.</div>' };
+    return { rows: ranked.map((e, i) => {
+      const amt = formatTokens(e.balance, XLAYER_DECIMALS);
+      const w = e.r.addr;
+      return {
+        rank: i + 1, r: e.r, mid: `${w.slice(0, 6)}…${w.slice(-4)}`,
+        value: `${amt} GULAG`,
+        search: `${(e.r.display_name ?? "").toLowerCase()} ${w}`,
+      };
+    }) };
+  }
   const solana = await loadSolana();
   // wallet_address may carry a "solana:" prefix — same normalization as the
   // deposit flow: keep only the base58 address tail (no lowercasing). Skip any
@@ -1785,7 +1887,7 @@ async function fetchLobbyCounts() {
   // rather than a direct table scan: RLS restricts matches/match_players to
   // participants, so a non-member can no longer enumerate every waiting lobby.
   // The RPC returns counts only ({ "2": n, "5": n }), never rows.
-  const { data, error } = await supabase.rpc("pvp_waiting_counts");
+  const { data, error } = await supabase.rpc("pvp_waiting_counts", { p_chain: payChain });
   if (error) return;
   const counts = data || {};
   [2, 5].forEach((sz) => {
@@ -1868,7 +1970,7 @@ async function joinPvp(maxPlayers) {
       // (or a race that lets someone slip past) just falls through to that
       // authoritative check instead of wrongly blocking a legitimate join.
       try {
-        const { data: capacity } = await supabase.rpc("pvp_capacity");
+        const { data: capacity } = await supabase.rpc("pvp_capacity", { p_chain: payChain });
         const roomsOpen = size === 5 ? Number(capacity?.rooms_5) : Number(capacity?.rooms_2);
         const roomsCap = Number(capacity?.rooms_per_mode) || 20;
         if (capacity && Number.isFinite(roomsOpen) && roomsOpen >= roomsCap) {
@@ -1928,6 +2030,7 @@ async function joinPvp(maxPlayers) {
         deposit_tx: txSig,
         deposit_wallet: state.pendingDepositWallet,
         display_name: state.profile?.display_name ?? null,
+        chain: payChain,
       },
     });
     if (error) throw error;
@@ -2001,6 +2104,7 @@ async function pollTxConfirmation(connection, signature, timeoutMs = 90000) {
 // Returns the confirmed tx signature on success, or null if cancelled/failed.
 // Does NOT record the deposit in the DB — that happens inside join_pvp_match().
 async function depositEntryFee(numPlayers = 2) {
+  if (isXLayer()) return depositXlayerEntryFee(numPlayers);
   const wallet = getSolanaWallet();
   const playerAddress = await getWalletAddress(wallet);
   if (!playerAddress) {
@@ -2136,6 +2240,70 @@ async function depositEntryFee(numPlayers = 2) {
   }
 }
 
+async function depositXlayerEntryFee(numPlayers = 2) {
+  if (!xlayerConfigured()) {
+    setStatus("X Layer payments are not configured yet (missing token/escrow address).");
+    return null;
+  }
+  if (!(await ensurePvpConfigReady())) {
+    setStatus("Paid matches are temporarily unavailable — please try again in a moment.");
+    return null;
+  }
+  let playerAddress;
+  try {
+    const connected = await connectEvmWallet();
+    playerAddress = connected.address;
+  } catch (err) {
+    setStatus(err?.message || "Wallet not connected — cannot deposit.");
+    return null;
+  }
+  const loginWallet = normWallet(state.profile?.wallet_address);
+  if (loginWallet && playerAddress !== loginWallet) {
+    setStatus("Wrong wallet — switch back to your signed-in wallet to deposit, or sign out and sign in with this one.");
+    return null;
+  }
+  setStatus("Checking $GULAG balance…");
+  let balance;
+  try {
+    balance = await readXlayerBalance(playerAddress);
+  } catch (err) {
+    setStatus("Could not check $GULAG balance — " + (err?.message || "try again."));
+    return null;
+  }
+  const feeRaw = BigInt(ENTRY_FEE) * BigInt(10) ** BigInt(XLAYER_DECIMALS);
+  if (balance < feeRaw) {
+    const have = tokensFromRaw(balance, XLAYER_DECIMALS);
+    setStatus(`Insufficient $GULAG balance — need ${ENTRY_FEE.toLocaleString()}, have ${have.toFixed(0)}.`);
+    showBuyGulag(have);
+    return null;
+  }
+  try {
+    updatePrizePot(numPlayers);
+    setStatus(`Depositing ${ENTRY_FEE.toLocaleString()} $GULAG on X Layer… approve in wallet.`);
+    const sent = await depositXlayer(playerAddress, feeRaw);
+    savePendingDeposit(sent.hash, playerAddress);
+    setStatus("Confirming deposit on-chain…");
+    const receipt = await sent.wait();
+    if (!receipt || receipt.status !== 1) {
+      savePendingDeposit(null, null);
+      setStatus("Deposit failed on-chain — you were not charged. Try again.");
+      return null;
+    }
+    setStatus("Deposit confirmed — entering queue.");
+    return sent.hash;
+  } catch (err) {
+    const msg = err?.message || String(err);
+    if (err?.code === 4001 || err?.code === "ACTION_REJECTED" || /user rejected|reject|cancelled|denied/i.test(msg)) {
+      setStatus("Deposit cancelled.");
+    } else if (state.pendingDepositTx) {
+      setStatus("Deposit sent but not confirmed yet — your payment is saved. Click Play PvP again in a moment to retry without paying twice.");
+    } else {
+      setStatus("Deposit failed: " + msg);
+    }
+    return null;
+  }
+}
+
 // A wallet that never held $GULAG has no SPL token account for the mint, and
 // the RPC answers getTokenAccountBalance with "could not find account" — that is
 // a genuine zero balance, not a failure. Every OTHER error (rate-limit, 403/429,
@@ -2152,6 +2320,7 @@ function isMissingTokenAccountError(err) {
 }
 
 async function getGulagBalance(walletAddress) {
+  if (isXLayer()) return readXlayerBalance(walletAddress);
   const solana = await loadSolana();
   const connection = await getConnection();
   // Correct GULAG_DECIMALS (and ENTRY_FEE_RAW) from the mint before the caller
@@ -2199,10 +2368,10 @@ async function refreshGulagBalance() {
   // to read. Mirror the holdings tab and leave the chip hidden rather than
   // building an invalid PublicKey (which threw and was swallowed here, so the
   // chip silently "never loaded"). The holdings tab explains the pre-launch state.
-  if (GULAG_TOKEN.startsWith("<")) return;
+  if (isXLayer() ? !xlayerConfigured() : GULAG_TOKEN.startsWith("<")) return;
   try {
     const raw = await getGulagBalance(addr);
-    setGulagBalanceLabel(balEl, formatTokens(raw, GULAG_DECIMALS) + " $GULAG");
+    setGulagBalanceLabel(balEl, formatTokens(raw, activeDecimals()) + " $GULAG");
     balEl.title = "View your $GULAG holdings";
     balEl.classList.remove("hidden");
   } catch (err) {
@@ -2223,7 +2392,7 @@ async function loadHoldings() {
   const walletEl = document.getElementById("holdingsWallet");
   const noteEl   = document.getElementById("holdingsNote");
   const buyEl    = document.getElementById("holdingsBuyLink");
-  if (buyEl) buyEl.href = DEXSCREENER_URL;
+  if (buyEl) buyEl.href = isXLayer() ? xlayerDexUrl() : DEXSCREENER_URL;
   if (!amtEl) return;
   const addr = await getDisplayWalletAddress();
   if (walletEl) walletEl.textContent = addr ? `${addr.slice(0, 6)}…${addr.slice(-4)}` : "";
@@ -2232,7 +2401,7 @@ async function loadHoldings() {
     if (noteEl) noteEl.textContent = "Connect your wallet to see your holdings.";
     return;
   }
-  if (GULAG_TOKEN.startsWith("<")) {
+  if (isXLayer() ? !xlayerConfigured() : GULAG_TOKEN.startsWith("<")) {
     amtEl.textContent = "—";
     if (noteEl) noteEl.textContent = "Live balances go on-chain at token launch.";
     return;
@@ -2241,7 +2410,7 @@ async function loadHoldings() {
   if (noteEl) noteEl.textContent = "";
   try {
     const raw = await getGulagBalance(addr);
-    amtEl.textContent = formatTokens(raw, GULAG_DECIMALS);
+    amtEl.textContent = formatTokens(raw, activeDecimals());
   } catch (err) {
     console.error("[loadHoldings]", err);
     amtEl.textContent = "—";
