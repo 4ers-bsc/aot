@@ -1782,6 +1782,9 @@ export function initAdmin(supabase) {
           ${cmpRow("Token decimals", TOKEN_DECIMALS, srv.token_decimals ?? "")}
           ${cmpRow("Cluster", NETWORK.cluster, srvNet.cluster ?? "")}
           ${cmpRow("Chain id (sentinel)", NETWORK.chainId, srvNet.chainId ?? "")}
+          ${cmpRow("X Layer token", (env.VITE_XLAYER_TOKEN || "").trim(), srv.xlayer?.token ?? "", { link: false })}
+          ${cmpRow("X Layer escrow", (env.VITE_XLAYER_ESCROW_WALLET || "").trim(), srv.xlayer?.escrow_wallet ?? "", { link: false })}
+          ${cmpRow("X Layer chain id", (env.VITE_XLAYER_CHAIN_ID || ((env.VITE_XLAYER_NETWORK || "testnet") === "mainnet" ? "196" : "1952")), srv.xlayer?.chain_id ?? "")}
         </tbody>
       </table>`;
 

@@ -82,10 +82,13 @@ async function verifyUser(env, token) {
   return res.json();
 }
 
-async function countOpenRooms(env, maxPlayers) {
+async function countOpenRooms(env, maxPlayers, chain) {
+  // Room caps are 20 per mode per payment chain. Counting both chains together
+  // would reject a valid room once Solana and X Layer together exceed 20.
+  const chainFilter = chain ? `&chain=eq.${encodeURIComponent(chain)}` : "";
   const rows = await supabaseGet(
     env,
-    `/rest/v1/matches?select=id&status=in.(waiting,active)&max_players=eq.${maxPlayers}`
+    `/rest/v1/matches?select=id&status=in.(waiting,active)&max_players=eq.${maxPlayers}${chainFilter}`
   );
   return Array.isArray(rows) ? rows.length : 0;
 }
@@ -147,7 +150,7 @@ export default {
       try {
         matches = await supabaseGet(
           env,
-          `/rest/v1/matches?id=eq.${matchId}&select=id,status,max_players,duration_seconds,started_at`
+          `/rest/v1/matches?id=eq.${matchId}&select=id,status,max_players,duration_seconds,started_at,chain`
         );
         seats = await supabaseGet(
           env,
@@ -177,7 +180,7 @@ export default {
       }
 
       try {
-        const openRooms = await countOpenRooms(env, maxPlayers);
+        const openRooms = await countOpenRooms(env, maxPlayers, match.chain || "solana");
         // The current match is already one of the open rooms. Reject only when
         // the mode is over the 20-room cap (defense in depth behind SQL).
         if (openRooms > ROOMS_PER_MODE) {

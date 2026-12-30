@@ -93,12 +93,16 @@ create or replace function tests.join(
   p_size   int,
   p_tx     text,
   p_wallet text,
-  p_name   text default null
+  p_name   text default null,
+  p_chain  text default 'solana'
 )
 returns jsonb
 language sql
 as $$
-  select public.join_pvp_match(p_user, p_size::smallint, p_tx, p_name, p_wallet);
+  select public.join_pvp_match(
+    p_user, p_size::smallint, p_tx, p_name, p_wallet,
+    null, null, null, p_chain
+  );
 $$;
 
 -- The entry fee constant used by join_pvp_match / leave_my_matches
